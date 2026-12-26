@@ -93,8 +93,28 @@ def test_as_is_is_only_a_warning(text):
     assert engine.find_red_flags(text) == []
 
 
-def test_clean_text_has_no_warnings():
-    assert engine.find_warnings("Certified and ready to drive") == []
+@pytest.mark.parametrize("text", ["Certified and ready to drive", "Has issues with AC"])
+def test_clean_text_has_no_warnings(text):
+    assert engine.find_warnings(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("No rust, rebuilt title", ["rebuilt_title"]),
+        ("No rust rebuilt title", ["rebuilt_title"]),
+        ("Title is rebuilt", ["rebuilt_title"]),
+        ("Needs a new engine", ["needs_engine"]),
+        ("Transmission is starting to slip", ["transmission_slipping"]),
+        ("Never had a salvage title", []),
+        ("No accidents or rebuilt title", []),
+        ("Doesn’t need a new engine", []),
+        ("Clean title rebuilt engine", []),
+        ("Needs engine mount", []),
+    ],
+)
+def test_realistic_ad_wording(text, expected):
+    assert engine.find_red_flags(text) == expected
 
 
 # --- Rejections ---
