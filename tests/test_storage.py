@@ -107,6 +107,9 @@ def test_negative_price_is_refused_and_changes_nothing(storage):
         ([4000, None], None, [4000]),
         ([4000, None, 3500], 500, [4000, 3500]),
         ([None, 4000], None, [4000]),
+        ([4000, 1], None, [4000, 1]),
+        ([4000, 1, 3500], 500, [4000, 1, 3500]),
+        ([4000, 1, 4000], None, [4000, 1, 4000]),
     ],
 )
 def test_price_changes(storage, prices, expected_drop, expected_history):
@@ -157,9 +160,9 @@ def test_car_is_not_its_own_peer(storage):
     assert (stats.median_price_cad, stats.count) == (4000, 3)
 
 
-def test_old_ads_and_missing_or_zero_prices_are_not_peers(storage):
+def test_old_ads_and_missing_or_placeholder_prices_are_not_peers(storage):
     add_cars(storage, [3000, 4000, 5000])
-    add_cars(storage, [None, 0], prefix="no-price")
+    add_cars(storage, [None, 0, 1, 99], prefix="no-price")
     add_cars(storage, [9000], prefix="old", now=NOW - timedelta(days=91))
     assert storage.get_peer_stats("Toyota", "Corolla", 2006, now=NOW).count == 3
 

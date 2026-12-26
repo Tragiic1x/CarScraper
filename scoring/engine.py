@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from models import Listing, PeerStats, ScoreResult
+from models import MIN_REAL_PRICE_CAD, Listing, PeerStats, ScoreResult
 
 # Rough estimates, tune freely. Keys are lowercase.
 DEFAULT_LIFESPAN_KM = 250_000
@@ -112,6 +112,7 @@ def score_listing(
       listing has deal_score=None and at least one reason.
     - If price or mileage is unknown, don't reject for that: use
       deal_score=None and add a reason.
+    - A price under MIN_REAL_PRICE_CAD counts as unknown.
     - If peers is None, score without the median comparison
       (price_vs_median_pct=None).
     - Past the lifespan, cost per 10k km becomes enormous, so cap its effect.
@@ -121,6 +122,9 @@ def score_listing(
     warnings = find_warnings(text)
     price, mileage = listing.price_cad, listing.mileage_km
     reasons: list[str] = []
+    if price is not None and price < MIN_REAL_PRICE_CAD:
+        reasons.append(f"Listed at ${price}, which is probably not the real price")
+        price = None
 
     # 1. Work out the numbers we can. Unknown values stay None.
     remaining_km = cost = price_vs_median = None

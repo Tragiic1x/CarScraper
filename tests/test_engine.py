@@ -163,6 +163,15 @@ def test_missing_price_or_mileage_is_kept_without_a_score(field):
     assert result.reasons
 
 
+@pytest.mark.parametrize("price", [0, 1, 99])
+def test_placeholder_price_counts_as_unknown(price):
+    result = engine.score_listing(replace(CAR, price_cad=price), peers=PEERS)
+    assert result.rejected is False
+    assert result.deal_score is None
+    assert result.cost_per_10k_km is None
+    assert result.price_vs_median_pct is None
+
+
 def test_missing_year_is_still_scored_without_peers():
     result = engine.score_listing(replace(CAR, year=None))
     assert result.rejected is False
@@ -184,7 +193,7 @@ def test_result_contains_the_calculated_numbers():
 
 @pytest.mark.parametrize("peers", [None, PEERS])
 @pytest.mark.parametrize("mileage", [0, 200_000, 600_000])
-@pytest.mark.parametrize("price", [0, 500, 4000, 100_000])
+@pytest.mark.parametrize("price", [100, 500, 4000, 100_000])
 def test_score_is_always_a_whole_number_from_0_to_100(price, mileage, peers):
     car = replace(CAR, price_cad=price, mileage_km=mileage)
     score = engine.score_listing(car, peers=peers).deal_score

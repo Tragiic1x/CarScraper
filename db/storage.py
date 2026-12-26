@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 
-from models import Listing, PeerStats
+from models import MIN_REAL_PRICE_CAD, Listing, PeerStats
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listings (
@@ -155,15 +155,18 @@ class Storage:
         """Return how many dollars the latest price change took off.
 
         None means the price rose, never changed, or is currently unknown.
+        Placeholder prices such as $1 are ignored.
         """
         listing = self.get_listing(listing_id)
         if listing is None or listing.price_cad is None:
             return None
-        history = self.get_price_history(listing_id)
-        if len(history) < 2:
+        current = listing.price_cad
+        if current < MIN_REAL_PRICE_CAD:
             return None
-        drop = history[-2][1] - listing.price_cad
-        return drop if drop > 0 else None
+        for _, earlier in reversed(self.get_price_history(listing_id)):
+            if earlier >= MIN_REAL_PRICE_CAD and earlier != current:
+                return earlier - current if earlier > current else None
+        return None
 
     def get_peer_stats(
         self,
@@ -189,8 +192,9 @@ class Storage:
         rows = self._conn.execute(
             "SELECT price_cad FROM listings "
             "WHERE make = ? AND model = ? AND year BETWEEN ? AND ? "
-            "AND price_cad > 0 AND last_seen_at >= ? AND id IS NOT ?",
-            (make, model, year - year_window, year + year_window, cutoff, exclude_id),
+            "AND price_cad >= ? AND last_seen_at >= ? AND id IS NOT ?",
+            (make, model, year - year_window, year + year_window,
+             MIN_REAL_PRICE_CAD, cutoff, exclude_id),
         )
         prices = [row["price_cad"] for row in rows]
         if len(prices) < max(min_peers, 1):

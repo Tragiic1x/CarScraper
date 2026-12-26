@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Sellers often write $0 or $1 to mean "contact me", so lower prices count as unknown.
+MIN_REAL_PRICE_CAD = 100
+
 
 @dataclass(frozen=True)
 class Listing:
