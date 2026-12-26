@@ -18,7 +18,8 @@ def get_lifespan_km(make: str | None) -> int:
 
     Unknown or missing makes use DEFAULT_LIFESPAN_KM.
     """
-    raise NotImplementedError
+
+    return LIFESPAN_KM_BY_MAKE.get((make or "").lower(), DEFAULT_LIFESPAN_KM)
 
 
 def find_red_flags(text: str) -> list[str]:
@@ -39,12 +40,17 @@ def find_warnings(text: str) -> list[str]:
 
 def calculate_remaining_km(mileage_km: int, lifespan_km: int) -> int:
     """Return max(lifespan_km - mileage_km, 1)."""
-    raise NotImplementedError
+
+    remaining = lifespan_km - mileage_km
+
+    return max(remaining, 1)
 
 
 def calculate_cost_per_10k_km(price_cad: int, remaining_km: int) -> float:
     """Return price_cad / (remaining_km / 10000)."""
-    raise NotImplementedError
+    cost = price_cad / (remaining_km / 10000)
+
+    return cost
 
 
 def score_listing(
