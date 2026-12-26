@@ -1,0 +1,198 @@
+"""SQLite storage for listings, price history and peer medians."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from statistics import median
+
+from models import Listing, PeerStats
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS listings (
+    id            INTEGER PRIMARY KEY,
+    source        TEXT NOT NULL,
+    source_id     TEXT NOT NULL,
+    url           TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    make          TEXT COLLATE NOCASE,
+    model         TEXT COLLATE NOCASE,
+    year          INTEGER,
+    price_cad     INTEGER CHECK (price_cad IS NULL OR price_cad >= 0),
+    mileage_km    INTEGER CHECK (mileage_km IS NULL OR mileage_km >= 0),
+    location      TEXT,
+    raw_json      TEXT,
+    first_seen_at TEXT NOT NULL,   -- UTC ISO 8601
+    last_seen_at  TEXT NOT NULL,
+    UNIQUE (source, source_id)
+);
+CREATE TABLE IF NOT EXISTS price_snapshots (
+    id         INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+    price_cad  INTEGER NOT NULL CHECK (price_cad >= 0),
+    seen_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_listings_peers ON listings (make, model, year);
+CREATE INDEX IF NOT EXISTS idx_snapshots_listing ON price_snapshots (listing_id, id);
+"""
+
+# A missing price becomes unknown, because the seller may have removed it.
+# Other missing fields keep the last value we actually saw.
+UPSERT = """
+INSERT INTO listings (
+    source, source_id, url, title, description, make, model, year,
+    price_cad, mileage_km, location, raw_json, first_seen_at, last_seen_at
+) VALUES (
+    :source, :source_id, :url, :title, :description, :make, :model, :year,
+    :price_cad, :mileage_km, :location, :raw_json, :seen_at, :seen_at
+)
+ON CONFLICT (source, source_id) DO UPDATE SET
+    url          = excluded.url,
+    title        = excluded.title,
+    description  = COALESCE(NULLIF(excluded.description, ''), description),
+    make         = COALESCE(excluded.make, make),
+    model        = COALESCE(excluded.model, model),
+    year         = COALESCE(excluded.year, year),
+    price_cad    = excluded.price_cad,
+    mileage_km   = COALESCE(excluded.mileage_km, mileage_km),
+    location     = COALESCE(excluded.location, location),
+    raw_json     = COALESCE(excluded.raw_json, raw_json),
+    last_seen_at = excluded.last_seen_at
+"""
+
+LISTING_COLUMNS = (
+    "source, source_id, url, title, description, make, model, year, "
+    "price_cad, mileage_km, location, raw_json"
+)
+
+
+def _utc(moment: datetime | None) -> datetime:
+    """Return the moment in UTC, using the current time if None."""
+    return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
+
+def _to_text(moment: datetime) -> str:
+    # A fixed format, so comparing the text also compares the dates.
+    return moment.isoformat(timespec="seconds")
+
+
+def _clean(text: str | None) -> str | None:
+    """Trim spaces and treat blank text as unknown."""
+    return (text or "").strip() or None
+
+
+class Storage:
+    """Saves listings. Can be used as `with Storage(path) as storage:`."""
+
+    def __init__(self, db_path: str | Path = "car_deals.db") -> None:
+        self._conn = sqlite3.connect(db_path, timeout=10)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.executescript(SCHEMA)
+
+    def __enter__(self) -> Storage:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close the database connection."""
+        self._conn.close()
+
+    def upsert_listing(self, listing: Listing, *, now: datetime | None = None) -> int:
+        """Insert or update a listing and return its database ID.
+
+        A price snapshot is saved only when the known price is new or changed.
+        """
+        seen_at = _to_text(_utc(now))
+        values = {
+            **vars(listing),
+            "make": _clean(listing.make),
+            "model": _clean(listing.model),
+            "seen_at": seen_at,
+        }
+        with self._conn:  # saves everything, or nothing if an error occurs
+            self._conn.execute(UPSERT, values)
+            listing_id = self._conn.execute(
+                "SELECT id FROM listings WHERE source = ? AND source_id = ?",
+                (listing.source, listing.source_id),
+            ).fetchone()["id"]
+
+            if listing.price_cad is not None:
+                last = self._conn.execute(
+                    "SELECT price_cad FROM price_snapshots "
+                    "WHERE listing_id = ? ORDER BY id DESC LIMIT 1",
+                    (listing_id,),
+                ).fetchone()
+                if last is None or last["price_cad"] != listing.price_cad:
+                    self._conn.execute(
+                        "INSERT INTO price_snapshots (listing_id, price_cad, seen_at) "
+                        "VALUES (?, ?, ?)",
+                        (listing_id, listing.price_cad, seen_at),
+                    )
+        return listing_id
+
+    def get_listing(self, listing_id: int) -> Listing | None:
+        """Return a saved listing, or None if the ID does not exist."""
+        row = self._conn.execute(
+            f"SELECT {LISTING_COLUMNS} FROM listings WHERE id = ?", (listing_id,)
+        ).fetchone()
+        return Listing(**dict(row)) if row else None
+
+    def get_price_history(self, listing_id: int) -> list[tuple[str, int]]:
+        """Return (seen_at, price_cad) pairs, oldest first."""
+        rows = self._conn.execute(
+            "SELECT seen_at, price_cad FROM price_snapshots "
+            "WHERE listing_id = ? ORDER BY id",
+            (listing_id,),
+        )
+        return [(row["seen_at"], row["price_cad"]) for row in rows]
+
+    def get_price_drop(self, listing_id: int) -> int | None:
+        """Return how many dollars the latest price change took off.
+
+        None means the price rose, never changed, or is currently unknown.
+        """
+        listing = self.get_listing(listing_id)
+        if listing is None or listing.price_cad is None:
+            return None
+        history = self.get_price_history(listing_id)
+        if len(history) < 2:
+            return None
+        drop = history[-2][1] - listing.price_cad
+        return drop if drop > 0 else None
+
+    def get_peer_stats(
+        self,
+        make: str | None,
+        model: str | None,
+        year: int | None,
+        *,
+        exclude_id: int | None = None,
+        year_window: int = 2,
+        min_peers: int = 3,
+        max_age_days: int = 90,
+        now: datetime | None = None,
+    ) -> PeerStats | None:
+        """Return the median price of similar, recently seen cars.
+
+        None means make, model or year is unknown, or there are too few peers.
+        """
+        make, model = _clean(make), _clean(model)
+        if make is None or model is None or year is None:
+            return None
+
+        cutoff = _to_text(_utc(now) - timedelta(days=max_age_days))
+        rows = self._conn.execute(
+            "SELECT price_cad FROM listings "
+            "WHERE make = ? AND model = ? AND year BETWEEN ? AND ? "
+            "AND price_cad > 0 AND last_seen_at >= ? AND id IS NOT ?",
+            (make, model, year - year_window, year + year_window, cutoff, exclude_id),
+        )
+        prices = [row["price_cad"] for row in rows]
+        if len(prices) < max(min_peers, 1):
+            return None
+        return PeerStats(median_price_cad=float(median(prices)), count=len(prices))

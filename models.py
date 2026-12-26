@@ -1,0 +1,44 @@
+"""Data shapes shared by storage, scoring, scrapers and the UI."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Listing:
+    """One used-car ad. None always means "unknown", never a guess."""
+
+    source: str  # "kijiji", "autotrader", "facebook" or "mock"
+    source_id: str  # the site's own ad ID
+    url: str
+    title: str
+    description: str = ""
+    make: str | None = None
+    model: str | None = None
+    year: int | None = None
+    price_cad: int | None = None
+    mileage_km: int | None = None
+    location: str | None = None
+    raw_json: str | None = None  # original scraped data
+
+
+@dataclass(frozen=True)
+class PeerStats:
+    """Price summary for similar cars."""
+
+    median_price_cad: float
+    count: int
+
+
+@dataclass(frozen=True)
+class ScoreResult:
+    """Everything the scoring engine worked out about one listing."""
+
+    rejected: bool
+    deal_score: int | None  # 0-100; None if rejected or not scorable
+    remaining_km: int | None
+    cost_per_10k_km: float | None
+    price_vs_median_pct: float | None  # -20.0 means 20% below the median
+    reasons: list[str]  # readable explanations
+    flags: list[str]  # codes such as "as_is" or "rebuilt_title"

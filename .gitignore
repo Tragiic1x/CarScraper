@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Browser logins
+.playwright-profile/
+
+# SQLite files (including temporary -wal, -shm and -journal files)
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Scraped pages. Small hand-made test pages in tests/fixtures/ are allowed.
+scraped_html/
+*.html
+!tests/fixtures/**/*.html
+
+# macOS
+.DS_Store

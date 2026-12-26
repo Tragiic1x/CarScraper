@@ -1,0 +1,2 @@
+pytest>=8,<9
+# Added in later stages: streamlit (2), playwright (3), ollama (4)
