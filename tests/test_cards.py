@@ -1,0 +1,47 @@
+"""Tests for ui/cards.py, mainly that ad text can't inject code into the page."""
+
+from dataclasses import replace
+
+import pytest
+
+from agent.search import Deal
+from scoring.engine import score_listing
+from scrapers.sample import SAMPLE_CARS
+from ui.cards import card_html, deal_label
+
+
+def make_deal(**changes):
+    car = replace(SAMPLE_CARS[0], **changes)
+    return Deal(car, score_listing(car), price_drop_cad=None, is_new=False)
+
+
+@pytest.mark.parametrize("field", ["title", "location", "source"])
+def test_ad_text_is_escaped(field):
+    html = card_html(make_deal(**{field: "<script>alert(1)</script>"}))
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+@pytest.mark.parametrize("url", ["", "javascript:alert(1)"])
+def test_unsafe_or_missing_links_are_left_out(url):
+    assert "href" not in card_html(make_deal(url=url))
+
+
+def test_web_links_are_escaped():
+    html = card_html(make_deal(url='https://example.com/?a=1&b="><b>'))
+    assert 'href="https://example.com/?a=1&amp;b=&quot;&gt;&lt;b&gt;"' in html
+
+
+def test_missing_and_placeholder_values_are_not_guessed():
+    html = card_html(make_deal(price_cad=1, mileage_km=None, location=None))
+    assert "Ask seller" in html
+    assert "Km unknown" in html
+    assert "Location unknown" in html
+
+
+@pytest.mark.parametrize(
+    ("score", "label"),
+    [(100, "Great deal · 100"), (50, "Good deal · 50"), (0, "Weak deal · 0"), (None, "Not scored")],
+)
+def test_deal_labels(score, label):
+    assert deal_label(score)[0] == label

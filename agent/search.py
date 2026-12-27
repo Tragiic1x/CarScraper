@@ -13,6 +13,7 @@ from scoring.engine import score_listing
 from scrapers.base import SearchQuery, SourceAdapter, SourceError
 
 NEW_FOR = timedelta(hours=24)
+SORT_OPTIONS = ["Best deal", "Lowest price", "Lowest km", "Newest year"]
 logger = logging.getLogger(__name__)
 
 
@@ -46,6 +47,24 @@ def _matches(listing: Listing, query: SearchQuery) -> bool:
     if price is None or price < MIN_REAL_PRICE_CAD or query.max_price_cad is None:
         return True
     return price <= query.max_price_cad
+
+
+def sort_deals(deals: Sequence[Deal], by: str) -> list[Deal]:
+    """Sort by one of SORT_OPTIONS. Cars missing that value go last."""
+
+    def value(deal: Deal) -> int | None:
+        car = deal.listing
+        if by == "Lowest price":
+            real = car.price_cad is not None and car.price_cad >= MIN_REAL_PRICE_CAD
+            return car.price_cad if real else None
+        if by == "Lowest km":
+            return car.mileage_km
+        number = car.year if by == "Newest year" else deal.result.deal_score
+        return None if number is None else -number  # biggest first
+
+    known = [deal for deal in deals if value(deal) is not None]
+    unknown = [deal for deal in deals if value(deal) is None]
+    return sorted(known, key=value) + unknown
 
 
 def run_search(
@@ -89,8 +108,4 @@ def run_search(
         )
         (rejected if deal.result.rejected else deals).append(deal)
 
-    deals.sort(
-        key=lambda deal: -1 if deal.result.deal_score is None else deal.result.deal_score,
-        reverse=True,
-    )
-    return SearchOutcome(deals=deals, rejected=rejected, errors=errors)
+    return SearchOutcome(deals=sort_deals(deals, "Best deal"), rejected=rejected, errors=errors)

@@ -4,3 +4,15 @@ showEmailPrompt = false
 
 [browser]
 gatherUsageStats = false  # don't send usage data to Streamlit
+
+[client]
+toolbarMode = "minimal"   # hide the Deploy button
+
+[theme]
+base = "light"
+primaryColor = "#2860d0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f0f2f6"
+textColor = "#1f2329"
+baseRadius = "0.6rem"
+buttonRadius = "full"

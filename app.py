@@ -5,68 +5,95 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from agent.search import Deal, SearchOutcome, run_search
+from agent.search import SORT_OPTIONS, Deal, SearchOutcome, run_search, sort_deals
 from db.storage import Storage
 from scrapers.base import SearchQuery
+from scrapers.catalog import MODELS_BY_MAKE
 from scrapers.sample import SampleAdapter, add_sample_history
+from ui.cards import HERO_HTML, cards_html, lineup_html
+from ui.theme import CSS
 
 COMING_LATER = ["AutoTrader", "Facebook Marketplace", "Dealers", "Kijiji"]
+ALL_MAKES, ALL_MODELS = "All makes", "All models"
+FILTER_DEFAULTS = {
+    "min_year": 2004,
+    "max_year": 2008,
+    "max_price": 6000,
+    "max_km": 250_000,
+    "use_samples": True,
+}
 
-
-def search_samples(query: SearchQuery, use_samples: bool) -> SearchOutcome:
+def search_samples(query: SearchQuery) -> SearchOutcome:
     """Search sample cars in a temporary database, away from real data."""
     with Storage(":memory:") as storage:
         add_sample_history(storage)
-        return run_search(query, [SampleAdapter()] if use_samples else [], storage)
+        return run_search(query, [SampleAdapter()], storage)
 
 
-def show_filters() -> tuple[SearchQuery, bool, bool]:
-    """Draw the sidebar. Returns the query, whether to use samples, and if clicked."""
-    with st.sidebar.form("filters"):
-        st.header("Find a car")
-        make = st.text_input("Make", "Toyota", help="Leave blank for any make")
-        model = st.text_input("Model", "Corolla", help="Leave blank for any model")
-        left, right = st.columns(2)
-        min_year = left.number_input("From year", 1980, 2030, 2004)
-        max_year = right.number_input("To year", 1980, 2030, 2008)
-        max_price = st.number_input("Max price ($)", 100, 200_000, 6000, step=500)
-        max_km = st.number_input("Max km", 1000, 1_000_000, 250_000, step=10_000)
-        radius = st.slider("Distance from Whitby (km)", 5, 200, 100, step=5)
-        st.write("**Sources**")
-        use_samples = st.checkbox("Sample cars", value=True)
-        for name in COMING_LATER:
-            st.checkbox(f"{name} (coming later)", disabled=True)
-        clicked = st.form_submit_button("Search", type="primary", width="stretch")
-    query = SearchQuery(
-        make=make,
-        model=model,
-        min_year=int(min_year),
-        max_year=int(max_year),
-        max_price_cad=int(max_price),
-        max_km=int(max_km),
-        radius_km=int(radius),
+def show_search_bar() -> tuple[str, str, int, bool]:
+    """Draw the main search bar. Returns make, model, radius and if clicked."""
+    with st.container(key="search_bar"):
+        columns = st.columns([3, 3, 3, 2], vertical_alignment="bottom")
+        makes = [ALL_MAKES, *MODELS_BY_MAKE]
+        make = columns[0].selectbox("Make", makes, index=makes.index("Toyota"), key="make")
+        models = [ALL_MODELS, *MODELS_BY_MAKE.get(make, [])]
+        model = columns[1].selectbox(
+            "Model", models, key=f"model_{make}", disabled=make == ALL_MAKES
+        )
+        radius = columns[2].selectbox(
+            "Distance from Whitby",
+            [10, 25, 50, 100, 250],
+            index=3,
+            format_func=lambda km: f"{km} km",
+            key="radius",
+        )
+        clicked = columns[3].button("Search", type="primary", width="stretch", key="search")
+    return (
+        "" if make == ALL_MAKES else make,
+        "" if model == ALL_MODELS else model,
+        radius,
+        clicked,
     )
-    return query, use_samples, clicked
 
 
-def show_top_deals(deals: list[Deal]) -> None:
-    """Show up to three of the best scored cars."""
-    top = [deal for deal in deals if deal.result.deal_score is not None][:3]
-    if not top:
-        return
-    st.subheader("Top deals")
-    for column, deal in zip(st.columns(3), top):
-        car = deal.listing
-        with column.container(border=True):
-            st.markdown(f"**{car.title}**")
-            st.metric("Deal score", f"{deal.result.deal_score}/100")
-            st.write(f"\\${car.price_cad:,} · {car.mileage_km:,} km · {car.location or 'Unknown'}")
-            if deal.is_new:
-                st.badge("New", color="blue")
-            if deal.price_drop_cad:
-                st.badge(f"Price dropped ${deal.price_drop_cad:,}", color="green")
-            for reason in deal.result.reasons:
-                st.caption("• " + reason.replace("$", "\\$"))
+def show_filters() -> bool:
+    """Draw the filter panel. Returns whether Apply was clicked."""
+    st.subheader("Filters")
+    with st.container(key="filters"):
+        with st.expander("Price", expanded=True):
+            st.number_input("Max price ($)", 100, 200_000, step=500, key="max_price")
+        with st.expander("Years", expanded=True):
+            left, right = st.columns(2)
+            left.number_input("From", 1980, 2030, key="min_year")
+            right.number_input("To", 1980, 2030, key="max_year")
+        with st.expander("Mileage", expanded=True):
+            st.number_input("Max km", 1000, 1_000_000, step=10_000, key="max_km")
+        with st.expander("Sources"):
+            st.toggle("Sample cars", key="use_samples")
+            for name in COMING_LATER:
+                st.toggle(f"{name} (coming later)", disabled=True)
+        return st.button("Apply filters", type="primary", width="stretch", key="apply")
+
+
+def update_results(make: str, model: str, radius: int) -> None:
+    """Check the filters, run the search and remember the results."""
+    state = st.session_state
+    state["error"] = None
+    if state["min_year"] > state["max_year"]:
+        state["error"] = "“From” year must not be later than “To” year."
+    elif not state["use_samples"]:
+        state["error"] = "Turn on at least one source."
+    else:
+        query = SearchQuery(
+            make=make,
+            model=model,
+            min_year=state["min_year"],
+            max_year=state["max_year"],
+            max_price_cad=state["max_price"],
+            max_km=state["max_km"],
+            radius_km=radius,
+        )
+        state["outcome"] = search_samples(query)
 
 
 def show_table(deals: list[Deal]) -> None:
@@ -105,38 +132,60 @@ def show_table(deals: list[Deal]) -> None:
     )
 
 
+def show_results(outcome: SearchOutcome) -> None:
+    """Show the cars as cards, with a table and rejected cars in other tabs."""
+    for error in outcome.errors:
+        st.error(error)
+    left, right = st.columns([3, 1], vertical_alignment="bottom")
+    count = len(outcome.deals)
+    left.subheader(f"{count} car{'' if count == 1 else 's'} found")
+    sort = right.selectbox("Sort by", SORT_OPTIONS, key="sort")
+
+    cards, table, rejected = st.tabs(["Cards", "Table", f"Rejected ({len(outcome.rejected)})"])
+    with cards:
+        if outcome.deals:
+            scored = [deal for deal in outcome.deals if deal.result.deal_score is not None]
+            ranks = {id(deal): place for place, deal in enumerate(scored[:3], start=1)}
+            st.html(cards_html(sort_deals(outcome.deals, sort), ranks))
+        else:
+            st.info("No matching cars. Try a higher price, more km or a wider distance.")
+    with table:
+        if outcome.deals:
+            show_table(outcome.deals)
+    with rejected:
+        if outcome.rejected:
+            st.html(cards_html(outcome.rejected))
+        else:
+            st.write("Nothing was rejected.")
+
+
 def main() -> None:
     """Draw the page."""
     st.set_page_config(page_title="Car Deal Hunter", page_icon="🚗", layout="wide")
-    st.title("Car Deal Hunter")
-    st.warning("These are made-up sample cars for testing. Real listings come next.")
+    st.html(CSS)
+    state = st.session_state
+    for key, value in FILTER_DEFAULTS.items():
+        state[key] = state.get(key, value)  # also keeps values while filters are hidden
 
-    query, use_samples, clicked = show_filters()
+    st.html(HERO_HTML)
+    make, model, radius, clicked = show_search_bar()
     if clicked:
-        st.session_state.pop("outcome", None)
-        if (query.min_year or 0) > (query.max_year or 0):
-            st.error("“From year” must not be later than “To year”.")
-        elif not use_samples:
-            st.error("Pick at least one source.")
-        else:
-            st.session_state["outcome"] = search_samples(query, use_samples)
+        update_results(make, model, radius)
 
-    outcome: SearchOutcome | None = st.session_state.get("outcome")
-    if outcome is None:
-        st.info("Choose your filters on the left, then click Search.")
+    if "outcome" not in state:
+        st.html(lineup_html())
         return
 
-    for error in outcome.errors:
-        st.error(error)
-    if outcome.deals:
-        show_top_deals(outcome.deals)
-        st.subheader(f"All matches ({len(outcome.deals)})")
-        show_table(outcome.deals)
-    else:
-        st.info("No matching cars. Try a higher price, more km or a wider distance.")
-    if outcome.rejected:
-        with st.expander(f"Rejected ({len(outcome.rejected)})"):
-            show_table(outcome.rejected)
+    st.caption("⚠️ These are made-up sample cars for testing. Real listings come next.")
+    filters, results = st.columns([1, 3], gap="large")
+    with filters:
+        if show_filters():
+            update_results(make, model, radius)
+    with results:
+        if state.get("error"):
+            st.error(state["error"])
+        else:
+            show_results(state["outcome"])
 
 
 main()

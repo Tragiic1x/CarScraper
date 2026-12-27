@@ -15,42 +15,60 @@ def page():
     return page
 
 
+@pytest.fixture
+def results(page):
+    page.button(key="search").click().run()
+    assert not page.exception
+    return page
+
+
 def test_page_waits_for_a_search(page):
-    assert "click Search" in page.info[0].value
     assert not page.dataframe
 
 
-def test_search_shows_top_deals_and_table(page):
-    page.button[0].click().run()
-    assert not page.exception
-    assert len(page.metric) == 3
-    table = page.dataframe[0].value
+def test_search_shows_the_cars(results):
+    assert any("5 cars found" in heading.value for heading in results.subheader)
+    table = results.dataframe[0].value
     assert table["Score"].iloc[0] == table["Score"].max()
     assert table["Price drop"].max() == 600
 
 
-def test_no_matches_shows_a_message(page):
-    page.text_input[0].set_value("Ferrari")
-    page.button[0].click().run()
-    assert not page.exception
-    assert "No matching cars" in page.info[0].value
+def test_filters_apply_and_stay_after_a_new_search(results):
+    results.number_input(key="max_price").set_value(4000)
+    results.button(key="apply").click().run()
+    assert len(results.dataframe[0].value) == 2  # $3,900 and the $1 ad
+    results.button(key="search").click().run()
+    assert results.number_input(key="max_price").value == 4000
+    assert len(results.dataframe[0].value) == 2
 
 
-def test_years_the_wrong_way_round_show_an_error(page):
-    page.number_input[0].set_value(2010)
-    page.button[0].click().run()
-    assert "From year" in page.error[0].value
+def test_no_matches_shows_a_message(results):
+    results.selectbox(key="make").select("Subaru")
+    results.button(key="search").click().run()
+    assert not results.exception
+    assert "No matching cars" in results.info[0].value
 
 
-def test_no_source_shows_an_error(page):
-    page.checkbox[0].uncheck()
-    page.button[0].click().run()
-    assert "at least one source" in page.error[0].value
+def test_all_makes(results):
+    results.selectbox(key="make").select("All makes")
+    results.button(key="search").click().run()
+    assert not results.exception
+    assert len(results.dataframe[0].value) > 5
 
 
-def test_any_make_works(page):
-    page.text_input[0].set_value("")
-    page.text_input[1].set_value("")
-    page.button[0].click().run()
-    assert not page.exception
-    assert len(page.dataframe[0].value) > 5
+def test_years_the_wrong_way_round_show_an_error(results):
+    results.number_input(key="min_year").set_value(2010)
+    results.button(key="apply").click().run()
+    assert "From" in results.error[0].value
+
+
+def test_no_source_shows_an_error(results):
+    results.toggle(key="use_samples").set_value(False)
+    results.button(key="apply").click().run()
+    assert "at least one source" in results.error[0].value
+
+
+@pytest.mark.parametrize("sort", ["Lowest price", "Lowest km", "Newest year"])
+def test_sort_options_work(results, sort):
+    results.selectbox(key="sort").select(sort).run()
+    assert not results.exception

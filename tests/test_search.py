@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from agent.search import run_search
+from agent.search import SORT_OPTIONS, run_search, sort_deals
 from db.storage import Storage
 from scrapers.base import SearchQuery, SourceError
 from scrapers.sample import SAMPLE_CARS, SampleAdapter, add_sample_history
@@ -63,6 +63,22 @@ def test_cars_over_budget_still_count_towards_the_median(storage):
     deals = run_search(query, [SampleAdapter()], storage, now=NOW).deals
     assert deals[0].listing.source_id == "1"
     assert deals[0].result.price_vs_median_pct is not None
+
+
+@pytest.mark.parametrize(
+    ("by", "first", "last"),
+    [
+        ("Best deal", "1", "6"),
+        ("Lowest price", "1", "6"),
+        ("Lowest km", "3", "4"),
+        ("Newest year", "4", "3"),
+    ],
+)
+def test_sorting_puts_missing_values_last(storage, by, first, last):
+    assert by in SORT_OPTIONS
+    deals = run_search(COROLLA, [SampleAdapter()], storage, now=NOW).deals
+    ordered = [deal.listing.source_id for deal in sort_deals(deals, by)]
+    assert (ordered[0], ordered[-1]) == (first, last)
 
 
 def test_radius(storage):
