@@ -174,6 +174,16 @@ def test_old_ads_and_missing_or_placeholder_prices_are_not_peers(storage):
     assert storage.get_peer_stats("Toyota", "Corolla", 2006, now=NOW).count == 3
 
 
+def test_skipped_ads_are_not_peers(storage):
+    add_cars(storage, [3000, 4000, 5000])
+    add_cars(storage, [500], prefix="bad-title", title="Rebuilt Corolla")
+    add_cars(storage, [500], prefix="bad-text", description="Rebuilt title")
+    stats = storage.get_peer_stats(
+        "Toyota", "Corolla", 2006, skip_text=lambda text: "Rebuilt" in text, now=NOW
+    )
+    assert (stats.median_price_cad, stats.count) == (4000, 3)
+
+
 def test_too_few_peers_returns_none(storage):
     add_cars(storage, [3000, 4000])
     assert storage.get_peer_stats("Toyota", "Corolla", 2006, now=NOW) is None

@@ -6,10 +6,11 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 from db.storage import Storage
 from models import MIN_REAL_PRICE_CAD, Listing, ScoreResult
-from scoring.engine import score_listing
+from scoring.engine import find_red_flags, score_listing
 from scrapers.base import SearchQuery, SourceAdapter, SourceError
 
 NEW_FOR = timedelta(hours=24)
@@ -34,6 +35,12 @@ class SearchOutcome:
     deals: list[Deal]  # best score first, unscored last
     rejected: list[Deal]
     errors: list[str]
+
+
+@lru_cache(maxsize=10_000)  # the same ads are checked many times per search
+def _has_red_flags(text: str) -> bool:
+    """Cars with serious problems are cheap, so they would skew the median."""
+    return bool(find_red_flags(text))
 
 
 def _matches(listing: Listing, query: SearchQuery) -> bool:
@@ -97,7 +104,12 @@ def run_search(
         if listing is None or not _matches(listing, query):
             continue
         peers = storage.get_peer_stats(
-            listing.make, listing.model, listing.year, exclude_id=listing_id, now=now
+            listing.make,
+            listing.model,
+            listing.year,
+            exclude_id=listing_id,
+            skip_text=_has_red_flags,
+            now=now,
         )
         first_seen = storage.get_first_seen(listing_id)
         deal = Deal(

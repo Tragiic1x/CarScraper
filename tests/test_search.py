@@ -81,6 +81,14 @@ def test_sorting_puts_missing_values_last(storage, by, first, last):
     assert (ordered[0], ordered[-1]) == (first, last)
 
 
+def test_red_flag_cars_do_not_affect_the_median_but_high_km_cars_do(storage):
+    deals = run_search(COROLLA, [SampleAdapter()], storage, now=NOW).deals
+    best = next(deal for deal in deals if deal.listing.source_id == "1")
+    # Peers are 2, 3, 4 and 7 (over the km limit), not 5 (rebuilt title).
+    median = (4800 + 5500) / 2
+    assert best.result.price_vs_median_pct == pytest.approx((3900 / median - 1) * 100)
+
+
 def test_radius(storage):
     query = replace(COROLLA, radius_km=10)
     assert ids(run_search(query, [SampleAdapter()], storage, now=NOW).deals) == {"1", "2"}

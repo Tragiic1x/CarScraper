@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
@@ -185,11 +186,14 @@ class Storage:
         year_window: int = 2,
         min_peers: int = 3,
         max_age_days: int = 90,
+        skip_text: Callable[[str], bool] | None = None,
         now: datetime | None = None,
     ) -> PeerStats | None:
         """Return the median price of similar, recently seen cars.
 
         None means make, model or year is unknown, or there are too few peers.
+        skip_text gets each ad's title and description, and returns True to
+        leave that car out, for example because it has a rebuilt title.
         """
         make, model = _clean(make), _clean(model)
         if make is None or model is None or year is None:
@@ -197,13 +201,17 @@ class Storage:
 
         cutoff = _to_text(_utc(now) - timedelta(days=max_age_days))
         rows = self._conn.execute(
-            "SELECT price_cad FROM listings "
+            "SELECT price_cad, title, description FROM listings "
             "WHERE make = ? AND model = ? AND year BETWEEN ? AND ? "
             "AND price_cad >= ? AND last_seen_at >= ? AND id IS NOT ?",
             (make, model, year - year_window, year + year_window,
              MIN_REAL_PRICE_CAD, cutoff, exclude_id),
         )
-        prices = [row["price_cad"] for row in rows]
+        prices = [
+            row["price_cad"]
+            for row in rows
+            if skip_text is None or not skip_text(f"{row['title']}\n{row['description']}")
+        ]
         if len(prices) < max(min_peers, 1):
             return None
         return PeerStats(median_price_cad=float(median(prices)), count=len(prices))
