@@ -142,6 +142,13 @@ class Storage:
         ).fetchone()
         return Listing(**dict(row)) if row else None
 
+    def get_first_seen(self, listing_id: int) -> datetime | None:
+        """Return when a listing was first saved, or None if it does not exist."""
+        row = self._conn.execute(
+            "SELECT first_seen_at FROM listings WHERE id = ?", (listing_id,)
+        ).fetchone()
+        return datetime.fromisoformat(row["first_seen_at"]) if row else None
+
     def get_price_history(self, listing_id: int) -> list[tuple[str, int]]:
         """Return (seen_at, price_cad) pairs, oldest first."""
         rows = self._conn.execute(

@@ -59,6 +59,13 @@ def test_update_does_not_duplicate(storage):
     assert storage.get_listing(first_id).title == "New title"
 
 
+def test_first_seen_does_not_change_on_repeat_visits(storage):
+    listing_id = storage.upsert_listing(CAR, now=NOW)
+    storage.upsert_listing(CAR, now=LATER)
+    assert storage.get_first_seen(listing_id) == NOW
+    assert storage.get_first_seen(999) is None
+
+
 def test_same_ad_id_on_two_sources_is_two_listings(storage):
     first_id = storage.upsert_listing(CAR, now=NOW)
     second_id = storage.upsert_listing(replace(CAR, source="kijiji"), now=NOW)
