@@ -33,6 +33,14 @@ def test_search_shows_the_cars(results):
     assert table["Price drop"].max() == 600
 
 
+def test_links_match_the_applied_filters(results):
+    results.number_input(key="max_price").set_value(4000)
+    results.button(key="apply").click().run()
+    urls = [link.proto.url for link in results.get("link_button")]
+    assert len(urls) == 3
+    assert all("4000" in url for url in urls)
+
+
 def test_filters_apply_and_stay_after_a_new_search(results):
     results.number_input(key="max_price").set_value(4000)
     results.button(key="apply").click().run()

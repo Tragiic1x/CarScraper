@@ -9,11 +9,11 @@ from agent.search import SORT_OPTIONS, Deal, SearchOutcome, run_search, sort_dea
 from db.storage import Storage
 from scrapers.base import SearchQuery
 from scrapers.catalog import MODELS_BY_MAKE
+from scrapers.links import site_links
 from scrapers.sample import SampleAdapter, add_sample_history
 from ui.cards import HERO_HTML, cards_html, lineup_html
 from ui.theme import CSS
 
-COMING_LATER = ["AutoTrader", "Facebook Marketplace", "Dealers", "Kijiji"]
 ALL_MAKES, ALL_MODELS = "All makes", "All models"
 FILTER_DEFAULTS = {
     "min_year": 2004,
@@ -70,8 +70,6 @@ def show_filters() -> bool:
             st.number_input("Max km", 1000, 1_000_000, step=10_000, key="max_km")
         with st.expander("Sources"):
             st.toggle("Sample cars", key="use_samples")
-            for name in COMING_LATER:
-                st.toggle(f"{name} (coming later)", disabled=True)
         return st.button("Apply filters", type="primary", width="stretch", key="apply")
 
 
@@ -93,7 +91,16 @@ def update_results(make: str, model: str, radius: int) -> None:
             max_km=state["max_km"],
             radius_km=radius,
         )
+        state["query"] = query
         state["outcome"] = search_samples(query)
+
+
+def show_site_links(query: SearchQuery) -> None:
+    """Show buttons that open the same search on the real sites."""
+    st.markdown("**See real cars for this search**")
+    links = site_links(query)
+    for column, link in zip(st.columns(len(links)), links):
+        column.link_button(f"Open {link.name}", link.url, width="stretch")
 
 
 def show_table(deals: list[Deal]) -> None:
@@ -176,7 +183,6 @@ def main() -> None:
         st.html(lineup_html())
         return
 
-    st.caption("⚠️ These are made-up sample cars for testing. Real listings come next.")
     filters, results = st.columns([1, 3], gap="large")
     with filters:
         if show_filters():
@@ -185,6 +191,8 @@ def main() -> None:
         if state.get("error"):
             st.error(state["error"])
         else:
+            show_site_links(state["query"])
+            st.caption("⚠️ The cars below are made-up samples for testing, not real ads.")
             show_results(state["outcome"])
 
 
