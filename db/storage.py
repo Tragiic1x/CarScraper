@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS listings (
     price_cad     INTEGER CHECK (price_cad IS NULL OR price_cad >= 0),
     mileage_km    INTEGER CHECK (mileage_km IS NULL OR mileage_km >= 0),
     location      TEXT,
+    distance_km   INTEGER,
+    image_url     TEXT,
     raw_json      TEXT,
     first_seen_at TEXT NOT NULL,   -- UTC ISO 8601
     last_seen_at  TEXT NOT NULL,
@@ -44,10 +46,10 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_listing ON price_snapshots (listing_id,
 UPSERT = """
 INSERT INTO listings (
     source, source_id, url, title, description, make, model, year,
-    price_cad, mileage_km, location, raw_json, first_seen_at, last_seen_at
+    price_cad, mileage_km, location, distance_km, image_url, raw_json, first_seen_at, last_seen_at
 ) VALUES (
     :source, :source_id, :url, :title, :description, :make, :model, :year,
-    :price_cad, :mileage_km, :location, :raw_json, :seen_at, :seen_at
+    :price_cad, :mileage_km, :location, :distance_km, :image_url, :raw_json, :seen_at, :seen_at
 )
 ON CONFLICT (source, source_id) DO UPDATE SET
     url          = excluded.url,
@@ -59,13 +61,15 @@ ON CONFLICT (source, source_id) DO UPDATE SET
     price_cad    = excluded.price_cad,
     mileage_km   = COALESCE(excluded.mileage_km, mileage_km),
     location     = COALESCE(excluded.location, location),
+    distance_km  = COALESCE(excluded.distance_km, distance_km),
+    image_url    = COALESCE(excluded.image_url, image_url),
     raw_json     = COALESCE(excluded.raw_json, raw_json),
     last_seen_at = excluded.last_seen_at
 """
 
 LISTING_COLUMNS = (
     "source, source_id, url, title, description, make, model, year, "
-    "price_cad, mileage_km, location, raw_json"
+    "price_cad, mileage_km, location, distance_km, image_url, raw_json"
 )
 
 
@@ -92,6 +96,14 @@ class Storage:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)
+        self._add_missing_columns()
+
+    def _add_missing_columns(self) -> None:
+        """Update a database made before photos were saved. Keeps every car."""
+        columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(listings)")}
+        if "image_url" not in columns:
+            with self._conn:
+                self._conn.execute("ALTER TABLE listings ADD COLUMN image_url TEXT")
 
     def __enter__(self) -> Storage:
         return self
@@ -143,12 +155,32 @@ class Storage:
         ).fetchone()
         return Listing(**dict(row)) if row else None
 
+    def find_by_source_id(
+        self, source: str, source_id: str, *, exact: bool = False
+    ) -> list[Listing]:
+        """Return a site's saved ads whose ID starts with source_id, or equals it."""
+        test = "source_id = ?" if exact else "substr(source_id, 1, length(?)) = ?"
+        values = (source, source_id) if exact else (source, source_id, source_id)
+        rows = self._conn.execute(
+            f"SELECT {LISTING_COLUMNS} FROM listings WHERE source = ? AND {test} ORDER BY id",
+            values,
+        )
+        return [Listing(**dict(row)) for row in rows]
+
     def get_first_seen(self, listing_id: int) -> datetime | None:
         """Return when a listing was first saved, or None if it does not exist."""
         row = self._conn.execute(
             "SELECT first_seen_at FROM listings WHERE id = ?", (listing_id,)
         ).fetchone()
         return datetime.fromisoformat(row["first_seen_at"]) if row else None
+
+    def get_recent_ids(self, *, max_age_days: int, now: datetime | None = None) -> list[int]:
+        """Return the IDs of listings seen within the last max_age_days."""
+        cutoff = _to_text(_utc(now) - timedelta(days=max_age_days))
+        rows = self._conn.execute(
+            "SELECT id FROM listings WHERE last_seen_at >= ? ORDER BY id", (cutoff,)
+        )
+        return [row["id"] for row in rows]
 
     def get_price_history(self, listing_id: int) -> list[tuple[str, int]]:
         """Return (seen_at, price_cad) pairs, oldest first."""

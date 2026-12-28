@@ -12,7 +12,7 @@ MIN_REAL_PRICE_CAD = 100
 class Listing:
     """One used-car ad. None always means "unknown", never a guess."""
 
-    source: str  # "kijiji", "autotrader", "facebook" or "mock"
+    source: str  # the site's name, such as "Kijiji"
     source_id: str  # the site's own ad ID
     url: str
     title: str
@@ -23,6 +23,8 @@ class Listing:
     price_cad: int | None = None
     mileage_km: int | None = None
     location: str | None = None
+    distance_km: int | None = None  # from Whitby
+    image_url: str | None = None  # the ad's photo
     raw_json: str | None = None  # original scraped data
 
 

@@ -1,8 +1,7 @@
-"""Runs a search: collect cars, save them, score them, and sort by deal."""
+"""Finds saved cars that match a search, scores them, and sorts by deal."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -11,11 +10,11 @@ from functools import lru_cache
 from db.storage import Storage
 from models import MIN_REAL_PRICE_CAD, Listing, ScoreResult
 from scoring.engine import find_red_flags, score_listing
-from scrapers.base import SearchQuery, SourceAdapter, SourceError
+from scrapers.base import SearchQuery
 
 NEW_FOR = timedelta(hours=24)
 SORT_OPTIONS = ["Best deal", "Lowest price", "Lowest km", "Newest year"]
-logger = logging.getLogger(__name__)
+SHOW_FOR_DAYS = 14  # cars not seen for this long have probably sold
 
 
 @dataclass(frozen=True)
@@ -25,16 +24,15 @@ class Deal:
     listing: Listing
     result: ScoreResult
     price_drop_cad: int | None
-    is_new: bool  # first seen within the last 24 hours
+    is_new: bool  # first seen in the last 24 hours, but not on the first day of use
 
 
 @dataclass(frozen=True)
 class SearchOutcome:
-    """Search results. A failed source adds an error but never stops the rest."""
+    """Search results."""
 
     deals: list[Deal]  # best score first, unscored last
     rejected: list[Deal]
-    errors: list[str]
 
 
 @lru_cache(maxsize=10_000)  # the same ads are checked many times per search
@@ -44,7 +42,13 @@ def _has_red_flags(text: str) -> bool:
 
 
 def _matches(listing: Listing, query: SearchQuery) -> bool:
-    """Check year and price. Unknown values are kept, never guessed."""
+    """Check the search settings. Unknown values are kept, never guessed."""
+    for wanted, actual in ((query.make, listing.make), (query.model, listing.model)):
+        if wanted and actual is not None and wanted.lower() != actual.lower():
+            return False
+    if None not in (query.radius_km, listing.distance_km):
+        if listing.distance_km > query.radius_km:
+            return False
     year, price = listing.year, listing.price_cad
     if year is not None:
         if query.min_year is not None and year < query.min_year:
@@ -56,8 +60,14 @@ def _matches(listing: Listing, query: SearchQuery) -> bool:
     return price <= query.max_price_cad
 
 
+def _price_or_last(deal: Deal) -> float:
+    """Return the price, or infinity if it is unknown or a placeholder."""
+    price = deal.listing.price_cad
+    return price if price is not None and price >= MIN_REAL_PRICE_CAD else float("inf")
+
+
 def sort_deals(deals: Sequence[Deal], by: str) -> list[Deal]:
-    """Sort by one of SORT_OPTIONS. Cars missing that value go last."""
+    """Sort by one of SORT_OPTIONS. Cars missing that value go last, cheapest first."""
 
     def value(deal: Deal) -> int | None:
         car = deal.listing
@@ -71,35 +81,24 @@ def sort_deals(deals: Sequence[Deal], by: str) -> list[Deal]:
 
     known = [deal for deal in deals if value(deal) is not None]
     unknown = [deal for deal in deals if value(deal) is None]
-    return sorted(known, key=value) + unknown
+    return sorted(known, key=value) + sorted(unknown, key=_price_or_last)
 
 
-def run_search(
-    query: SearchQuery,
-    adapters: Sequence[SourceAdapter],
-    storage: Storage,
-    *,
-    now: datetime | None = None,
+def find_deals(
+    query: SearchQuery, storage: Storage, *, now: datetime | None = None
 ) -> SearchOutcome:
-    """Search every source and return scored results."""
+    """Score every recently saved car that matches the search."""
     now = now or datetime.now(timezone.utc)
-    errors: list[str] = []
-    listing_ids: dict[int, None] = {}  # a dict keeps order and drops repeats
-
-    # Save everything first, so each car can be compared with all the others.
-    for adapter in adapters:
-        try:
-            for listing in adapter.search(query):
-                listing_ids[storage.upsert_listing(listing, now=now)] = None
-        except SourceError as error:
-            errors.append(f"{adapter.name}: {error}")
-        except Exception:  # one broken source must never crash the search
-            logger.exception("%s failed", adapter.name)
-            errors.append(f"{adapter.name}: something went wrong, so it was skipped")
+    seen: dict[int, datetime | None] = {
+        listing_id: storage.get_first_seen(listing_id)
+        for listing_id in storage.get_recent_ids(max_age_days=SHOW_FOR_DAYS, now=now)
+    }
+    # On the first day every car would be "new", so the label would mean nothing.
+    first_day = all(first is None or now - first < NEW_FOR for first in seen.values())
 
     deals: list[Deal] = []
     rejected: list[Deal] = []
-    for listing_id in listing_ids:
+    for listing_id, first_seen in seen.items():
         listing = storage.get_listing(listing_id)
         if listing is None or not _matches(listing, query):
             continue
@@ -111,13 +110,12 @@ def run_search(
             skip_text=_has_red_flags,
             now=now,
         )
-        first_seen = storage.get_first_seen(listing_id)
         deal = Deal(
             listing=listing,
             result=score_listing(listing, max_km=query.max_km, peers=peers),
             price_drop_cad=storage.get_price_drop(listing_id),
-            is_new=first_seen is not None and now - first_seen < NEW_FOR,
+            is_new=not first_day and first_seen is not None and now - first_seen < NEW_FOR,
         )
         (rejected if deal.result.rejected else deals).append(deal)
 
-    return SearchOutcome(deals=sort_deals(deals, "Best deal"), rejected=rejected, errors=errors)
+    return SearchOutcome(deals=sort_deals(deals, "Best deal"), rejected=rejected)

@@ -2,40 +2,43 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
-from agent.search import SORT_OPTIONS, Deal, SearchOutcome, run_search, sort_deals
+from agent.importer import save_listings
+from agent.recalls import look_up_recalls
+from agent.search import SHOW_FOR_DAYS, SORT_OPTIONS, Deal, SearchOutcome, find_deals, sort_deals
 from db.storage import Storage
 from scrapers.base import SearchQuery
 from scrapers.catalog import MODELS_BY_MAKE
+from scrapers.facebook import is_ad_url
 from scrapers.links import site_links
-from scrapers.sample import SampleAdapter, add_sample_history
+from scrapers.pasted import read_page
+from scrapers.text import PasteError
 from ui.cards import HERO_HTML, cards_html, lineup_html
+from ui.paste_box import paste_box
 from ui.theme import CSS
 
+# Tests set CAR_DEALS_DB so they never touch the real database.
+DB_PATH = os.environ.get("CAR_DEALS_DB") or Path(__file__).parent / "car_deals.db"
 ALL_MAKES, ALL_MODELS = "All makes", "All models"
+RECALL_CARS = 5  # how many top cars to check at once
 FILTER_DEFAULTS = {
     "min_year": 2004,
     "max_year": 2008,
     "max_price": 6000,
     "max_km": 250_000,
-    "use_samples": True,
 }
-
-def search_samples(query: SearchQuery) -> SearchOutcome:
-    """Search sample cars in a temporary database, away from real data."""
-    with Storage(":memory:") as storage:
-        add_sample_history(storage)
-        return run_search(query, [SampleAdapter()], storage)
-
 
 def show_search_bar() -> tuple[str, str, int, bool]:
     """Draw the main search bar. Returns make, model, radius and if clicked."""
     with st.container(key="search_bar"):
         columns = st.columns([3, 3, 3, 2], vertical_alignment="bottom")
         makes = [ALL_MAKES, *MODELS_BY_MAKE]
-        make = columns[0].selectbox("Make", makes, index=makes.index("Toyota"), key="make")
+        make = columns[0].selectbox("Make", makes, key="make")
         models = [ALL_MODELS, *MODELS_BY_MAKE.get(make, [])]
         model = columns[1].selectbox(
             "Model", models, key=f"model_{make}", disabled=make == ALL_MAKES
@@ -68,21 +71,17 @@ def show_filters() -> bool:
             right.number_input("To", 1980, 2030, key="max_year")
         with st.expander("Mileage", expanded=True):
             st.number_input("Max km", 1000, 1_000_000, step=10_000, key="max_km")
-        with st.expander("Sources"):
-            st.toggle("Sample cars", key="use_samples")
         return st.button("Apply filters", type="primary", width="stretch", key="apply")
 
 
-def update_results(make: str, model: str, radius: int) -> None:
-    """Check the filters, run the search and remember the results."""
+def remember_search(make: str, model: str, radius: int) -> None:
+    """Check the filters and remember the search."""
     state = st.session_state
     state["error"] = None
     if state["min_year"] > state["max_year"]:
         state["error"] = "“From” year must not be later than “To” year."
-    elif not state["use_samples"]:
-        state["error"] = "Turn on at least one source."
     else:
-        query = SearchQuery(
+        state["query"] = SearchQuery(
             make=make,
             model=model,
             min_year=state["min_year"],
@@ -91,8 +90,6 @@ def update_results(make: str, model: str, radius: int) -> None:
             max_km=state["max_km"],
             radius_km=radius,
         )
-        state["query"] = query
-        state["outcome"] = search_samples(query)
 
 
 def show_site_links(query: SearchQuery) -> None:
@@ -101,6 +98,64 @@ def show_site_links(query: SearchQuery) -> None:
     links = site_links(query)
     for column, link in zip(st.columns(len(links)), links):
         column.link_button(f"Open {link.name}", link.url, width="stretch")
+
+
+def show_paste_box(expanded: bool) -> None:
+    """Let the user add every car from a results page they copied."""
+    with st.expander("Add cars from a results page", expanded=expanded):
+        st.markdown(
+            "1. Click **Open Facebook Marketplace** or **Open Kijiji** above. "
+            "On Facebook, scroll down to load more cars.\n"
+            "2. Press **Cmd+A**, then **Cmd+C** on that page.\n"
+            "3. Click the box below and press **Cmd+V**. The cars are added right away."
+        )
+        pasted = paste_box()
+        if pasted is None:
+            return
+        try:
+            page = read_page(pasted["text"], pasted["links"])
+        except PasteError as error:
+            st.error(str(error))
+            return
+        with Storage(DB_PATH) as storage:
+            saved = save_listings(page.listings, storage)
+        linked = sum(is_ad_url(car.url) for car in page.listings)
+        st.success(
+            f"Read {len(page.listings)} cars: {saved.new} new, {saved.seen_before} seen "
+            f"before, {saved.price_drops} with a price drop. {linked} link straight to the ad. Skipped {page.skipped} ads that "
+            "weren't cars for sale. Only cars that match your filters show below."
+        )
+
+
+def show_recalls(deals: list[Deal]) -> None:
+    """Let the user check the first few cars for safety recalls."""
+    cars = [(deal.listing.make, deal.listing.model, deal.listing.year) for deal in deals]
+    cars = list(dict.fromkeys(car for car in cars if None not in car))[:RECALL_CARS]
+    if not cars:
+        return
+    with st.expander("Safety recalls for the top cars"):
+        checked = st.session_state.setdefault("recalls", {})
+        if st.button("Check recalls", key="check_recalls"):
+            with st.spinner("Checking recalls..."):
+                for car in cars:
+                    if car not in checked or checked[car].error:
+                        checked[car] = look_up_recalls(*car)
+        for car in cars:
+            report = checked.get(car)
+            if report is None:
+                continue
+            name = report.searched_as or " ".join(str(part) for part in car)
+            if report.error:
+                st.markdown(f"**{name}:** {report.error}")
+                continue
+            st.markdown(f"**{name}:** {len(report.recalls)} recalls issued")
+            for recall in report.recalls:
+                urgent = "**Do not drive until fixed.** " if recall.do_not_drive else ""
+                st.markdown(f"- {urgent}{recall.component} ({recall.campaign})")
+        st.caption(
+            "US recalls (NHTSA) for that model and year. They may already be fixed, so "
+            "check the car's VIN with the maker before buying. Recalls don't change the score."
+        )
 
 
 def show_table(deals: list[Deal]) -> None:
@@ -115,6 +170,7 @@ def show_table(deals: list[Deal]) -> None:
             "Km": deal.listing.mileage_km,
             "Cost per 10k km": deal.result.cost_per_10k_km,
             "Location": deal.listing.location,
+            "Distance": deal.listing.distance_km,
             "Why": "; ".join(deal.result.reasons),
             "Source": deal.listing.source,
             "Link": deal.listing.url or None,
@@ -122,7 +178,7 @@ def show_table(deals: list[Deal]) -> None:
         for deal in deals
     ]
     table = pd.DataFrame(rows)
-    numbers = ["Score", "Price", "Price drop", "Km", "Cost per 10k km"]
+    numbers = ["Score", "Price", "Price drop", "Km", "Cost per 10k km", "Distance"]
     table[numbers] = table[numbers].apply(pd.to_numeric)  # so sorting uses numbers
     st.dataframe(
         table,
@@ -134,19 +190,26 @@ def show_table(deals: list[Deal]) -> None:
             "Price drop": st.column_config.NumberColumn(format="▼ $%d"),
             "Km": st.column_config.NumberColumn(format="localized"),
             "Cost per 10k km": st.column_config.NumberColumn(format="$%.0f"),
-            "Link": st.column_config.LinkColumn(display_text="Open ad"),
+            "Distance": st.column_config.NumberColumn(format="< %d km"),
+            "Link": st.column_config.LinkColumn(display_text="Open"),
         },
     )
 
 
 def show_results(outcome: SearchOutcome) -> None:
     """Show the cars as cards, with a table and rejected cars in other tabs."""
-    for error in outcome.errors:
-        st.error(error)
     left, right = st.columns([3, 1], vertical_alignment="bottom")
     count = len(outcome.deals)
     left.subheader(f"{count} car{'' if count == 1 else 's'} found")
     sort = right.selectbox("Sort by", SORT_OPTIONS, key="sort")
+
+    no_km = sum(deal.listing.mileage_km is None for deal in outcome.deals)
+    if no_km:
+        st.caption(
+            f"{no_km} of these don't show their km, so they can't be scored and the Max km "
+            "filter can't check them. Ask the seller."
+        )
+    show_recalls(sort_deals(outcome.deals, sort))
 
     cards, table, rejected = st.tabs(["Cards", "Table", f"Rejected ({len(outcome.rejected)})"])
     with cards:
@@ -155,7 +218,7 @@ def show_results(outcome: SearchOutcome) -> None:
             ranks = {id(deal): place for place, deal in enumerate(scored[:3], start=1)}
             st.html(cards_html(sort_deals(outcome.deals, sort), ranks))
         else:
-            st.info("No matching cars. Try a higher price, more km or a wider distance.")
+            st.info("No saved cars match. Add a results page, or loosen your filters.")
     with table:
         if outcome.deals:
             show_table(outcome.deals)
@@ -177,23 +240,27 @@ def main() -> None:
     st.html(HERO_HTML)
     make, model, radius, clicked = show_search_bar()
     if clicked:
-        update_results(make, model, radius)
+        remember_search(make, model, radius)
 
-    if "outcome" not in state:
+    if "query" not in state and not state.get("error"):
         st.html(lineup_html())
         return
 
     filters, results = st.columns([1, 3], gap="large")
     with filters:
         if show_filters():
-            update_results(make, model, radius)
+            remember_search(make, model, radius)
     with results:
         if state.get("error"):
             st.error(state["error"])
-        else:
-            show_site_links(state["query"])
-            st.caption("⚠️ The cars below are made-up samples for testing, not real ads.")
-            show_results(state["outcome"])
+            return
+        show_site_links(state["query"])
+        with Storage(DB_PATH) as storage:
+            is_empty = not storage.get_recent_ids(max_age_days=SHOW_FOR_DAYS)
+        show_paste_box(expanded=is_empty)
+        with Storage(DB_PATH) as storage:  # after the paste box, to include new cars
+            outcome = find_deals(state["query"], storage)
+        show_results(outcome)
 
 
 main()

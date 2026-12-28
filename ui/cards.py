@@ -12,8 +12,9 @@ from html import escape
 
 from agent.search import Deal
 from models import MIN_REAL_PRICE_CAD
+from scrapers.facebook import is_ad_url, is_photo_url
 
-CAR_GREY = "#8d95a1"  # neutral, so it does not suggest the real car's colour
+CAR_BLUE = "#7f9fd8"  # matches the page. It is a drawing, not the real car
 
 HERO_HTML = (
     '<div class="hero"><h1>Find the best car deals near Whitby</h1>'
@@ -39,7 +40,7 @@ def car_picture() -> str:
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 145">'
         '<ellipse cx="160" cy="133" rx="145" ry="7" fill="#000" opacity=".18"/>'
-        f'<path fill="{CAR_GREY}" d="M14 108 Q8 78 34 70 L84 60 Q114 22 152 20 L196 20 '
+        f'<path fill="{CAR_BLUE}" d="M14 108 Q8 78 34 70 L84 60 Q114 22 152 20 L196 20 '
         'Q236 22 262 58 L292 66 Q310 74 306 108 Q304 114 296 114 L24 114 Q15 114 14 108Z"/>'
         '<path fill="#26304a" d="M99 60 Q122 31 152 30 L166 30 L166 60Z"/>'
         '<path fill="#26304a" d="M174 30 L195 30 Q224 31 244 60 L174 60Z"/>'
@@ -87,18 +88,31 @@ def card_html(deal: Deal, rank: int | None = None) -> str:
     price = f"${car.price_cad:,}" if has_price else "Ask seller"
     km = f"{car.mileage_km:,} km" if car.mileage_km is not None else "Km unknown"
     reasons = "".join(f"<li>{escape(reason)}</li>" for reason in deal.result.reasons)
+    if car.description:
+        reasons += f"<li>Ad says: {escape(car.description)}</li>"
+    away = f" · under {car.distance_km} km away" if car.distance_km is not None else ""
     # Only real web links are allowed, never "javascript:" ones.
     link = ""
     if car.url.startswith(("https://", "http://")):
+        action = "Open ad" if is_ad_url(car.url) else "Search for this car"
         link = (
             f'<a class="open" href="{escape(car.url)}" target="_blank" '
-            'rel="noopener noreferrer">View ad</a>'
+            f'rel="noopener noreferrer">{action}</a>'
         )
+    photo = ""
+    note = '<span class="nophoto">No photo yet</span>'
+    if car.image_url and is_photo_url(car.image_url):
+        # Covers the drawing, which shows again if the photo stops working. A
+        # background, because a broken <img> would show a "?" icon.
+        style = escape(f'background-image: url("{car.image_url}")')
+        photo = f'<div class="real" style="{style}"></div>'
+        note = ""
     return (
-        f'<div class="card"><div class="photo">{car_picture()}'
+        f'<div class="card"><div class="photo">{car_picture()}{note}{photo}'
         f'<div class="tags">{"".join(tags)}</div></div>'
         f"<h3>{escape(car.title)}</h3>"
-        f'<div class="meta">{km} · {escape(car.location or "Location unknown")}</div>'
+        f'<div class="meta">{km}</div>'
+        f'<div class="meta">{escape(car.location or "Location unknown")}{away}</div>'
         f'<div class="meta">From: {escape(car.source)}</div>'
         f'<div class="row"><span class="deal {css_class}">{label}</span>'
         f'<span class="price">{price}</span></div>'

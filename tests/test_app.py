@@ -1,29 +1,112 @@
-"""Checks that the page loads and searches. Sample cars only, no network."""
+"""Checks that the page loads, searches and reads pasted pages. No network."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from db.storage import Storage
+import ui.paste_box
+from agent import recalls
+from sample_cars import FACEBOOK_PAGE, KIJIJI_PAGE, save_cars
+
 APP = str(Path(__file__).parent.parent / "app.py")
 
 
 @pytest.fixture
-def page():
+def db_path(tmp_path, monkeypatch):
+    path = tmp_path / "test.db"
+    monkeypatch.setenv("CAR_DEALS_DB", str(path))
+    return path
+
+
+@pytest.fixture
+def paste(monkeypatch):
+    """Paste into the page. The test tool can't press Cmd+V in the real box."""
+    waiting = []
+    monkeypatch.setattr(ui.paste_box, "paste_box", lambda: waiting.pop() if waiting else None)
+
+    def do_paste(page, text, links=()):
+        waiting.append({"text": text, "links": list(links)})
+        page.run()
+        assert not page.exception
+
+    return do_paste
+
+
+def search(page):
+    page.selectbox(key="make").select("Toyota").run()
+    page.selectbox(key="model_Toyota").select("Corolla")
+    page.button(key="search").click().run()
+    assert not page.exception
+    return page
+
+
+@pytest.fixture
+def empty(db_path):
     page = AppTest.from_file(APP, default_timeout=30).run()
     assert not page.exception
     return page
 
 
 @pytest.fixture
-def results(page):
+def results(db_path):
+    with Storage(db_path) as storage:
+        save_cars(storage, datetime.now(timezone.utc))
+    return search(AppTest.from_file(APP, default_timeout=30).run())
+
+
+def test_page_waits_for_a_search(empty):
+    assert not empty.dataframe
+
+
+def test_nothing_saved_yet(empty):
+    assert "No saved cars match" in search(empty).info[0].value
+
+
+def test_pasting_a_page_adds_real_cars(empty, paste):
+    page = search(empty)
+    paste(page, KIJIJI_PAGE)
+    assert "Read 5 cars: 5 new" in page.success[0].value
+    assert "2006 Toyota Corolla CE" in list(page.dataframe[0].value["Car"])
+
+
+def test_pasting_facebook_then_filtering(empty, paste):
+    page = empty
+    page.button(key="search").click().run()  # all makes
+    page.number_input(key="max_year").set_value(2013)
+    page.button(key="apply").click().run()
+    paste(page, FACEBOOK_PAGE)
+    assert "Read 6 cars: 6 new" in page.success[0].value
+    assert len(page.dataframe[0].value) == 6
+    assert any("don't show their km" in caption.value for caption in page.caption)
+    page.selectbox(key="make").select("Dodge").run()
+    page.selectbox(key="model_Dodge").select("Grand Caravan")
+    page.number_input(key="max_price").set_value(2800)
     page.button(key="search").click().run()
-    assert not page.exception
-    return page
+    assert list(page.dataframe[0].value["Price"]) == [2700]
 
 
-def test_page_waits_for_a_search(page):
-    assert not page.dataframe
+def test_real_paste_box_draws(empty):
+    search(empty)  # without replacing the box
+
+
+def test_recall_button(results, monkeypatch):
+    def offline(*args, **kwargs):
+        raise recalls.requests.ConnectionError
+
+    monkeypatch.setattr(recalls.requests, "get", offline)
+    monkeypatch.setattr(recalls, "WAIT_SECONDS", 0)
+    results.button(key="check_recalls").click().run()
+    assert not results.exception
+    assert any("Couldn't reach" in text.value for text in results.markdown)
+
+
+def test_bad_paste_shows_a_message(empty, paste):
+    page = search(empty)
+    paste(page, "something else")
+    assert "Kijiji" in page.error[0].value
 
 
 def test_search_shows_the_cars(results):
@@ -50,13 +133,6 @@ def test_filters_apply_and_stay_after_a_new_search(results):
     assert len(results.dataframe[0].value) == 2
 
 
-def test_no_matches_shows_a_message(results):
-    results.selectbox(key="make").select("Subaru")
-    results.button(key="search").click().run()
-    assert not results.exception
-    assert "No matching cars" in results.info[0].value
-
-
 def test_all_makes(results):
     results.selectbox(key="make").select("All makes")
     results.button(key="search").click().run()
@@ -68,12 +144,6 @@ def test_years_the_wrong_way_round_show_an_error(results):
     results.number_input(key="min_year").set_value(2010)
     results.button(key="apply").click().run()
     assert "From" in results.error[0].value
-
-
-def test_no_source_shows_an_error(results):
-    results.toggle(key="use_samples").set_value(False)
-    results.button(key="apply").click().run()
-    assert "at least one source" in results.error[0].value
 
 
 @pytest.mark.parametrize("sort", ["Lowest price", "Lowest km", "Newest year"])

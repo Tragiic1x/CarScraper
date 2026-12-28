@@ -6,7 +6,7 @@ import pytest
 
 from agent.search import Deal
 from scoring.engine import score_listing
-from scrapers.sample import SAMPLE_CARS
+from sample_cars import SAMPLE_CARS
 from ui.cards import card_html, deal_label
 
 
@@ -45,3 +45,16 @@ def test_missing_and_placeholder_values_are_not_guessed():
 )
 def test_deal_labels(score, label):
     assert deal_label(score)[0] == label
+
+
+def test_photo_is_shown_and_escaped():
+    html = card_html(make_deal(image_url="https://a.fbcdn.net/1.jpg?a=1&b=2"))
+    assert "url(&quot;https://a.fbcdn.net/1.jpg?a=1&amp;b=2&quot;)" in html
+    assert "No photo yet" not in html
+
+
+@pytest.mark.parametrize("url", [None, "https://evil.example/1.jpg", 'https://a.fbcdn.net/"><b>'])
+def test_missing_or_unsafe_photo_uses_the_drawing(url):
+    html = card_html(make_deal(image_url=url))
+    assert "No photo yet" in html
+    assert "evil" not in html and "<b>" not in html

@@ -196,3 +196,16 @@ def test_too_few_peers_returns_none(storage):
 def test_unknown_make_model_or_year_has_no_peers(storage, make, model, year):
     add_cars(storage, [3000, 4000, 5000])
     assert storage.get_peer_stats(make, model, year, now=NOW) is None
+
+
+def test_database_from_before_photos_keeps_its_cars(tmp_path):
+    path = tmp_path / "old.db"
+    with Storage(path) as store:
+        listing_id = store.upsert_listing(CAR, now=NOW)
+    old = sqlite3.connect(path)
+    old.execute("ALTER TABLE listings DROP COLUMN image_url")
+    old.commit()
+    old.close()
+    for _ in range(2):  # opening it again must be fine too
+        with Storage(path) as store:
+            assert store.get_listing(listing_id) == CAR
