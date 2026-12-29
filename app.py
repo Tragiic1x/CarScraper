@@ -18,7 +18,7 @@ from scrapers.facebook import is_ad_url
 from scrapers.links import site_links
 from scrapers.pasted import read_page
 from scrapers.text import PasteError
-from ui.cards import HERO_HTML, cards_html, deal_label, lineup_html
+from ui.cards import HERO_HTML, cards_html, deal_label, welcome_html
 from ui.paste_box import paste_box
 from ui.theme import CSS
 
@@ -290,7 +290,9 @@ def main() -> None:
         remember_search(make, model, radius)
 
     if "query" not in state and not state.get("error"):
-        st.html(lineup_html())
+        with Storage(DB_PATH) as storage:
+            saved = find_deals(SearchQuery(), storage).deals
+        st.html(welcome_html(saved))
         return
 
     filters, results = st.columns([1, 3], gap="large")

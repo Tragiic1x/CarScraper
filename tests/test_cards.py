@@ -7,7 +7,7 @@ import pytest
 from agent.search import Deal
 from scoring.engine import score_listing
 from sample_cars import SAMPLE_CARS
-from ui.cards import card_html, deal_label
+from ui.cards import card_html, deal_label, welcome_html
 
 
 def make_deal(**changes):
@@ -58,3 +58,16 @@ def test_missing_or_unsafe_photo_uses_the_drawing(url):
     html = card_html(make_deal(image_url=url))
     assert "No photo yet" in html
     assert "evil" not in html and "<b>" not in html
+
+
+def test_start_screen_shows_cars_with_photos_first():
+    plain = make_deal(title="Plain car")
+    photo = make_deal(title="Photo car", image_url="https://a.fbcdn.net/1.jpg")
+    html = welcome_html([plain, photo])
+    assert "<b>2</b>saved cars" in html
+    assert "Photo car" in html and "Plain car" not in html
+    assert "Plain car" in welcome_html([plain])
+
+
+def test_start_screen_without_cars_explains_the_steps():
+    assert "Paste" in welcome_html([])
