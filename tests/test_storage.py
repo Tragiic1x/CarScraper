@@ -218,3 +218,14 @@ def test_typed_km_is_kept_when_a_later_page_has_none(storage):
     storage.upsert_listing(no_km, now=LATER)
     assert storage.get_listing(listing_id).mileage_km == 185_000
     assert not storage.set_mileage("mock", "missing", 185_000)
+
+
+def test_ad_details_are_kept_and_checked_by_peers(storage):
+    listing_id = storage.upsert_listing(CAR, now=NOW)
+    storage.set_ad_details("mock", "1", "Salvage car", ["Rust: x", "Other: y"])
+    storage.upsert_listing(CAR, now=LATER)
+    saved = storage.get_listing(listing_id)
+    assert (saved.ad_text, saved.ad_problems) == ("Salvage car", "Rust: x\nOther: y")
+    add_cars(storage, [3000, 4000])
+    peers = {"min_peers": 1, "now": LATER, "skip_text": lambda text: "Salvage" in text}
+    assert storage.get_peer_stats("Toyota", "Corolla", 2006, **peers).count == 2

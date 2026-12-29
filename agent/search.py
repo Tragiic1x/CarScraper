@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
@@ -110,9 +110,13 @@ def find_deals(
             skip_text=_has_red_flags,
             now=now,
         )
+        # The full ad is checked for red flags too, if the user added it.
+        full = f"{listing.description}\n{listing.ad_text or ''}"
         deal = Deal(
             listing=listing,
-            result=score_listing(listing, max_km=query.max_km, peers=peers),
+            result=score_listing(
+                replace(listing, description=full), max_km=query.max_km, peers=peers
+            ),
             price_drop_cad=storage.get_price_drop(listing_id),
             is_new=not first_day and first_seen is not None and now - first_seen < NEW_FOR,
         )

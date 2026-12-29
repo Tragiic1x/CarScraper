@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from html import escape
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
+from agent.ad_reader import AdFacts, load_key, read_ad
 from agent.importer import save_listings
 from agent.recalls import look_up_recalls
 from agent.search import SHOW_FOR_DAYS, SORT_OPTIONS, Deal, SearchOutcome, find_deals, sort_deals
@@ -25,6 +27,7 @@ from ui.theme import CSS
 
 # Tests set CAR_DEALS_DB so they never touch the real database.
 DB_PATH = os.environ.get("CAR_DEALS_DB") or Path(__file__).parent / "car_deals.db"
+ENV_PATH = Path(os.environ.get("CAR_DEALS_ENV") or Path(__file__).parent / ".env")
 AREA_PATH = Path(os.environ.get("CAR_DEALS_AREA") or Path(__file__).parent / "my_area.json")
 ALL_MAKES, ALL_MODELS = "All makes", "All models"
 RECALL_CARS = 5  # how many top cars to check at once
@@ -155,8 +158,43 @@ def show_paste_box(expanded: bool) -> None:
         )
 
 
+def show_ad_reader(car_id: tuple[str, str]) -> AdFacts | None:
+    """Let AI find the km and problems in an ad. Returns what it found, if anything."""
+    state, key = st.session_state, load_key(ENV_PATH)
+    text = st.text_area(
+        "Seller's description (optional)",
+        placeholder="Open the ad, copy the description and paste it here",
+        key=f"ad_{car_id}",
+    )
+    if st.button("Read ad with AI", key="read_ad", disabled=not key):
+        with st.spinner("Reading the ad..."):
+            facts = read_ad(text, key)
+        state["ad_facts"] = (car_id, text, facts)
+        if facts.mileage_km is not None:
+            state[f"km_{car_id}"] = facts.mileage_km  # fills in the box below
+    if not key:
+        st.caption("To use this, add a free Groq key to the .env file. You can still type the km.")
+        return None
+    st.caption("Sends the description to Groq, without phone numbers or emails.")
+    read_id, read_text, facts = state.get("ad_facts", (None, "", None))
+    if facts is None or read_id != car_id or read_text != text:
+        return None
+    if facts.error:
+        st.error(facts.error)
+        return None
+    if facts.mileage_km is not None:
+        lines = [f"Km: {facts.mileage_km:,}, from “{facts.mileage_quote}”"]
+    else:
+        lines = ["Km: not clear from the ad, so type it below if you know it"]
+    lines += facts.problems or ["No problems found, but read the ad yourself too"]
+    if facts.ignored:
+        lines.append(f"Left out {facts.ignored} answers that weren't really in the ad")
+    st.html(f"<b>Check these before saving</b><ul>{''.join(f'<li>{escape(x)}</li>' for x in lines)}</ul>")
+    return facts
+
+
 def show_km_box(outcome: SearchOutcome) -> None:
-    """Let the user type in a car's km, so it can be scored."""
+    """Let the user add a car's km and description, so it can be scored."""
     # Rejected cars are included, so a typo that got a car rejected can be fixed.
     found = [*sort_deals(outcome.deals, "Lowest price"), *outcome.rejected]
     cars = {(deal.listing.source, deal.listing.source_id): deal for deal in found}
@@ -169,34 +207,40 @@ def show_km_box(outcome: SearchOutcome) -> None:
         km = "no km yet" if car.mileage_km is None else f"{car.mileage_km:,} km"
         return f"{car.title} · {price} · {car.location or 'location unknown'} · {km}"
 
-    with st.expander("Add a car's km to get its score", expanded=True):
-        left, middle, right = st.columns([5, 2, 2], vertical_alignment="bottom")
-        car_id = left.selectbox(
+    with st.expander("Add a car's details to get its score", expanded=True):
+        car_id = st.selectbox(
             "Car", list(cars), index=None, format_func=name,
             placeholder="Choose a car, or type to find it", key="km_car",
         )
-        km = middle.number_input(
+        facts = show_ad_reader(car_id) if car_id else None
+        left, right = st.columns([3, 2], vertical_alignment="bottom")
+        km = left.number_input(
             "Km", 1000, 1_000_000, value=None, step=1000, placeholder="185000",
             key=f"km_{car_id}",  # so each car starts with an empty box
         )
-        clicked = right.button("Save km", type="primary", width="stretch", key="save_km")
-        if clicked and (car_id is None or km is None):
+        clicked = right.button("Save details", type="primary", width="stretch", key="save_km")
+        if clicked and (car_id is None or (km is None and facts is None)):
             st.warning("Choose a car and type its km first.")
         elif clicked:
             with Storage(DB_PATH) as storage:
-                storage.set_mileage(*car_id, km)
+                if km is not None:
+                    storage.set_mileage(*car_id, km)
+                if facts is not None:
+                    storage.set_ad_details(*car_id, facts.ad_text, facts.problems)
             st.session_state["km_saved"] = car_id
             st.rerun()  # so the cards below show the new score
 
         saved = cars.get(st.session_state.pop("km_saved", None))
         if saved is None:
             return
-        done = f"Saved {saved.listing.mileage_km:,} km for the {saved.listing.title}."
+        km = saved.listing.mileage_km
+        done = f"Saved {'the details' if km is None else f'{km:,} km'} for the {saved.listing.title}."
         if saved.result.rejected:
             why = next(r for r in saved.result.reasons if r.startswith("Rejected"))
             st.warning(f"{done} {why}.")
         elif saved.result.deal_score is None:
-            st.info(f"{done} It still needs a real price before it can be scored.")
+            missing = "its km" if km is None else "a real price"
+            st.info(f"{done} It still needs {missing} before it can be scored.")
         else:
             st.success(f"{done} {deal_label(saved.result.deal_score)[0]} out of 100.")
 

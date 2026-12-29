@@ -1,5 +1,6 @@
 """Checks that the page loads, searches and reads pasted pages. No network."""
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from streamlit.testing.v1 import AppTest
 
 from db.storage import Storage
 import ui.paste_box
-from agent import recalls
+from agent import ad_reader, recalls
 from sample_cars import FACEBOOK_PAGE, KIJIJI_PAGE, save_cars
 
 APP = str(Path(__file__).parent.parent / "app.py")
@@ -18,6 +19,7 @@ APP = str(Path(__file__).parent.parent / "app.py")
 def db_path(tmp_path, monkeypatch):
     path = tmp_path / "test.db"
     monkeypatch.setenv("CAR_DEALS_DB", str(path))
+    monkeypatch.setenv("CAR_DEALS_ENV", str(tmp_path / ".env"))
     monkeypatch.setenv("CAR_DEALS_AREA", str(tmp_path / "area.json"))
     return path
 
@@ -193,3 +195,30 @@ def test_setting_the_area_changes_the_links(results):
     assert not results.exception
     assert results.selectbox(key="radius").label == "Distance from Ottawa"
     assert any("cit_ottawa" in link.proto.url for link in results.get("link_button"))
+
+
+def test_reading_an_ad_fills_in_the_km_and_rejects_a_rebuilt_car(empty, paste, monkeypatch):
+    ad = "Rebuilt title, has 190,000 km. Call 905-555-0199"
+    answer = {
+        "mileage_quote": "190,000 km",
+        "problems": [{"kind": "title", "quote": "Rebuilt title"}],
+    }
+    monkeypatch.setattr(ad_reader, "_ask", lambda ad, key: answer)
+    Path(os.environ["CAR_DEALS_ENV"]).write_text("GROQ_API_KEY=test")
+    page = search(empty)
+    paste(page, FACEBOOK_PAGE.replace("185K km\n", ""))
+    box = page.selectbox(key="km_car")
+    box.select_index(next(i for i, name in enumerate(box.options) if "corolla" in name)).run()
+    page.text_area[0].set_value(ad)
+    page.button(key="read_ad").click().run()
+    assert not page.exception
+    assert next(box for box in page.number_input if box.label == "Km").value == 190_000
+    page.button(key="save_km").click().run()
+    assert not page.exception
+    assert "rebuilt title" in page.warning[0].value
+
+
+def test_ad_reader_is_off_without_a_key(results):
+    results.selectbox(key="km_car").select_index(0).run()
+    assert not results.exception
+    assert results.button(key="read_ad").disabled

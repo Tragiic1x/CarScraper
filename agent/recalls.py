@@ -107,7 +107,7 @@ def look_up_recalls(make: str | None, model: str | None, year: int | None) -> Re
 
 
 def recalls_tool(make: str, model: str, year: int) -> str:
-    """Return recalls as text, for the Ollama agent to call as a tool."""
+    """Return recalls as text, for an AI model to call as a tool."""
     report = look_up_recalls(make, model, year)
     if report.error:
         return f"ERROR: {report.error}"

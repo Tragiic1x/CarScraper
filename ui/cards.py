@@ -147,6 +147,8 @@ def card_html(deal: Deal, rank: int | None = None) -> str:
     reasons = "".join(f"<li>{escape(reason)}</li>" for reason in deal.result.reasons)
     if car.description:
         reasons += f"<li>Ad says: {escape(car.description)}</li>"
+    for problem in (car.ad_problems or "").splitlines():
+        reasons += f"<li>{escape(problem)}</li>"
     away = f" · under {car.distance_km} km away" if car.distance_km is not None else ""
     # Only real web links are allowed, never "javascript:" ones.
     link = ""

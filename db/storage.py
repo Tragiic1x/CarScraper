@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS listings (
     location      TEXT,
     distance_km   INTEGER,
     image_url     TEXT,
+    ad_text       TEXT,
+    ad_problems   TEXT,
     raw_json      TEXT,
     first_seen_at TEXT NOT NULL,   -- UTC ISO 8601
     last_seen_at  TEXT NOT NULL,
@@ -46,10 +48,12 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_listing ON price_snapshots (listing_id,
 UPSERT = """
 INSERT INTO listings (
     source, source_id, url, title, description, make, model, year,
-    price_cad, mileage_km, location, distance_km, image_url, raw_json, first_seen_at, last_seen_at
+    price_cad, mileage_km, location, distance_km, image_url, ad_text, ad_problems,
+    raw_json, first_seen_at, last_seen_at
 ) VALUES (
     :source, :source_id, :url, :title, :description, :make, :model, :year,
-    :price_cad, :mileage_km, :location, :distance_km, :image_url, :raw_json, :seen_at, :seen_at
+    :price_cad, :mileage_km, :location, :distance_km, :image_url, :ad_text, :ad_problems,
+    :raw_json, :seen_at, :seen_at
 )
 ON CONFLICT (source, source_id) DO UPDATE SET
     url          = excluded.url,
@@ -63,13 +67,15 @@ ON CONFLICT (source, source_id) DO UPDATE SET
     location     = COALESCE(excluded.location, location),
     distance_km  = COALESCE(excluded.distance_km, distance_km),
     image_url    = COALESCE(excluded.image_url, image_url),
+    ad_text      = COALESCE(excluded.ad_text, ad_text),
+    ad_problems  = COALESCE(excluded.ad_problems, ad_problems),
     raw_json     = COALESCE(excluded.raw_json, raw_json),
     last_seen_at = excluded.last_seen_at
 """
 
 LISTING_COLUMNS = (
     "source, source_id, url, title, description, make, model, year, "
-    "price_cad, mileage_km, location, distance_km, image_url, raw_json"
+    "price_cad, mileage_km, location, distance_km, image_url, ad_text, ad_problems, raw_json"
 )
 
 
@@ -99,11 +105,12 @@ class Storage:
         self._add_missing_columns()
 
     def _add_missing_columns(self) -> None:
-        """Update a database made before photos were saved. Keeps every car."""
+        """Update a database made by an older version. Keeps every car."""
         columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(listings)")}
-        if "image_url" not in columns:
-            with self._conn:
-                self._conn.execute("ALTER TABLE listings ADD COLUMN image_url TEXT")
+        for name in ("image_url", "ad_text", "ad_problems"):
+            if name not in columns:
+                with self._conn:
+                    self._conn.execute(f"ALTER TABLE listings ADD COLUMN {name} TEXT")
 
     def __enter__(self) -> Storage:
         return self
@@ -159,6 +166,17 @@ class Storage:
                 (mileage_km, source, source_id),
             )
         return changed.rowcount > 0
+
+    def set_ad_details(
+        self, source: str, source_id: str, ad_text: str, problems: list[str]
+    ) -> None:
+        """Save the seller's description and the problems found in it."""
+        with self._conn:
+            self._conn.execute(
+                "UPDATE listings SET ad_text = ?, ad_problems = ? "
+                "WHERE source = ? AND source_id = ?",
+                (ad_text, "\n".join(problems), source, source_id),
+            )
 
     def get_listing(self, listing_id: int) -> Listing | None:
         """Return a saved listing, or None if the ID does not exist."""
@@ -245,7 +263,7 @@ class Storage:
 
         cutoff = _to_text(_utc(now) - timedelta(days=max_age_days))
         rows = self._conn.execute(
-            "SELECT price_cad, title, description FROM listings "
+            "SELECT price_cad, title, description, ad_text FROM listings "
             "WHERE make = ? AND model = ? AND year BETWEEN ? AND ? "
             "AND price_cad >= ? AND last_seen_at >= ? AND id IS NOT ?",
             (make, model, year - year_window, year + year_window,
@@ -254,7 +272,8 @@ class Storage:
         prices = [
             row["price_cad"]
             for row in rows
-            if skip_text is None or not skip_text(f"{row['title']}\n{row['description']}")
+            if skip_text is None
+            or not skip_text(f"{row['title']}\n{row['description']}\n{row['ad_text'] or ''}")
         ]
         if len(prices) < max(min_peers, 1):
             return None

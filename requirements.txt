@@ -1,4 +1,3 @@
 pytest>=8,<9
 streamlit>=1.51,<2
 requests>=2.31,<3
-# Added in later stages: playwright, ollama

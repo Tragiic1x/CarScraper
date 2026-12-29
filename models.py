@@ -25,6 +25,8 @@ class Listing:
     location: str | None = None
     distance_km: int | None = None  # from the user's area
     image_url: str | None = None  # the ad's photo
+    ad_text: str | None = None  # the seller's full description, if the user added it
+    ad_problems: str | None = None  # problems found in ad_text, one per line
     raw_json: str | None = None  # original scraped data
 
 
