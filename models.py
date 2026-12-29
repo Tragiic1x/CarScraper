@@ -23,7 +23,7 @@ class Listing:
     price_cad: int | None = None
     mileage_km: int | None = None
     location: str | None = None
-    distance_km: int | None = None  # from Whitby
+    distance_km: int | None = None  # from the user's area
     image_url: str | None = None  # the ad's photo
     raw_json: str | None = None  # original scraped data
 

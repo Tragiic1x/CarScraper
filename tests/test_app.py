@@ -18,6 +18,7 @@ APP = str(Path(__file__).parent.parent / "app.py")
 def db_path(tmp_path, monkeypatch):
     path = tmp_path / "test.db"
     monkeypatch.setenv("CAR_DEALS_DB", str(path))
+    monkeypatch.setenv("CAR_DEALS_AREA", str(tmp_path / "area.json"))
     return path
 
 
@@ -183,3 +184,12 @@ def test_years_the_wrong_way_round_show_an_error(results):
 def test_sort_options_work(results, sort):
     results.selectbox(key="sort").select(sort).run()
     assert not results.exception
+
+
+def test_setting_the_area_changes_the_links(results):
+    results.text_input(key="city").set_value("Ottawa")
+    results.selectbox(key="province").select("ON")
+    results.button(key="save_area").click().run()
+    assert not results.exception
+    assert results.selectbox(key="radius").label == "Distance from Ottawa"
+    assert any("cit_ottawa" in link.proto.url for link in results.get("link_button"))

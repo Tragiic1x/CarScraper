@@ -10,11 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
+from area import Area
 from scrapers.base import SearchQuery
 
-WHITBY_LAT, WHITBY_LNG = 43.8975, -78.9429
-# Copied from a Marketplace address after choosing Whitby and Vehicles there.
-FACEBOOK_WHITBY = "105559566144042"
+# Copied from a Marketplace address after choosing Vehicles there.
 FACEBOOK_VEHICLES = "546583916084032"
 SKIP_PARTS_BELOW_CAD = 500  # cheaper ads are mostly parts, tires and rentals
 
@@ -53,10 +52,14 @@ def _lowest_price(query: SearchQuery) -> int | None:
     return SKIP_PARTS_BELOW_CAD
 
 
-def facebook_link(query: SearchQuery) -> str:
-    """Return a Marketplace search, cheapest first."""
+def facebook_link(query: SearchQuery, area: Area) -> str:
+    """Return a Marketplace search, cheapest first.
+
+    Without a Facebook area number, Facebook uses the location in the user's account.
+    """
+    place = f"{quote(area.facebook_id, safe='')}/" if area.facebook_id else ""
     return _with_settings(
-        f"https://www.facebook.com/marketplace/{FACEBOOK_WHITBY}/search",
+        f"https://www.facebook.com/marketplace/{place}search",
         {
             "category_id": FACEBOOK_VEHICLES,
             "query": f"{query.make} {query.model}".strip() or "car",
@@ -72,10 +75,12 @@ def facebook_link(query: SearchQuery) -> str:
     )
 
 
-def autotrader_link(query: SearchQuery) -> str:
+def autotrader_link(query: SearchQuery, area: Area) -> str:
     """Return an AutoTrader.ca search, cheapest first."""
     parts = [_slug(part) for part in (query.make, query.model) if part.strip()]
-    address = "/".join(["https://www.autotrader.ca/cars", *parts, "reg_on", "cit_whitby"])
+    if area.city and area.province:
+        parts += [f"reg_{_slug(area.province)}", f"cit_{_slug(area.city)}"]
+    address = "/".join(["https://www.autotrader.ca/cars", *parts])
     return _with_settings(
         address,
         {
@@ -84,8 +89,8 @@ def autotrader_link(query: SearchQuery) -> str:
             "modelyearfrom": query.min_year,
             "modelyearto": query.max_year,
             "kmto": query.max_km,
-            "zip": "Whitby",
-            "zipr": query.radius_km,
+            "zip": area.city or None,
+            "zipr": query.radius_km if area.city else None,
             "cy": "CA",
             "atype": "C",  # cars
             "offer": "U",  # used
@@ -96,29 +101,32 @@ def autotrader_link(query: SearchQuery) -> str:
     )
 
 
-def kijiji_link(query: SearchQuery) -> str:
+def kijiji_link(query: SearchQuery, area: Area) -> str:
     """Return a Kijiji cars and trucks search, cheapest first."""
     words = _slug(f"{query.make} {query.model}")
-    # c174 is Cars & Trucks, l9004 is Ontario, and k0 means search by words.
-    ending = f"{words}/k0c174l9004" if words else "c174l9004"
+    # c174 is Cars & Trucks, l9004 is Ontario, l0 is all of Canada, and k0
+    # means search by words.
+    region, code = ("ontario", "l9004") if area.province == "ON" else ("canada", "l0")
+    ending = f"{words}/k0c174{code}" if words else f"c174{code}"
+    has_point = None not in (area.latitude, area.longitude)
     return _with_settings(
-        f"https://www.kijiji.ca/b-cars-trucks/ontario/{ending}",
+        f"https://www.kijiji.ca/b-cars-trucks/{region}/{ending}",
         {
             "price": _between(_lowest_price(query), query.max_price_cad),
             "year": _between(query.min_year, query.max_year),
             "kilometers": _between(None, query.max_km),
-            "address": "Whitby, ON",
-            "ll": f"{WHITBY_LAT},{WHITBY_LNG}",
-            "radius": query.radius_km,
+            "address": area.name or None,
+            "ll": f"{area.latitude},{area.longitude}" if has_point else None,
+            "radius": query.radius_km if area.city else None,
             "sort": "priceAsc",
         },
     )
 
 
-def site_links(query: SearchQuery) -> list[SiteLink]:
+def site_links(query: SearchQuery, area: Area = Area()) -> list[SiteLink]:
     """Return one link per site for this search."""
     return [
-        SiteLink("Facebook Marketplace", facebook_link(query)),
-        SiteLink("AutoTrader", autotrader_link(query)),
-        SiteLink("Kijiji", kijiji_link(query)),
+        SiteLink("Facebook Marketplace", facebook_link(query, area)),
+        SiteLink("AutoTrader", autotrader_link(query, area)),
+        SiteLink("Kijiji", kijiji_link(query, area)),
     ]

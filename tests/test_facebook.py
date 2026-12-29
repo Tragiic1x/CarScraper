@@ -51,7 +51,7 @@ def test_reads_cars_and_skips_other_ads():
 
 def test_reads_the_details():
     corolla, van, *_ = read_page(FACEBOOK_PAGE).listings
-    assert (corolla.source, corolla.location) == ("Facebook Marketplace", "Whitby, ON")
+    assert (corolla.source, corolla.location) == ("Facebook Marketplace", "Toronto, ON")
     assert corolla.mileage_km == 185_000
     assert corolla.url.startswith("https://www.facebook.com/marketplace/")
     assert van.mileage_km is None

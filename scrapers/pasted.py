@@ -31,7 +31,7 @@ DISTANCE = re.compile(r"< ?(\d+) ?km$", re.IGNORECASE)
 def _find_ad_url(title: str) -> str:
     """Return a Kijiji search for the title, since copied text has no links."""
     words = re.findall(r"[a-z0-9]+", title.lower())[:8]
-    return f"https://www.kijiji.ca/b-cars-trucks/ontario/{quote('-'.join(words))}/k0c174l9004"
+    return f"https://www.kijiji.ca/b-cars-trucks/canada/{quote('-'.join(words))}/k0c174l0"
 
 
 def _read_kijiji_ad(lines: list[str], start: int, end: int) -> Listing | None:

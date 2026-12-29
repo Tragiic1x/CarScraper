@@ -11,6 +11,7 @@ import streamlit as st
 from agent.importer import save_listings
 from agent.recalls import look_up_recalls
 from agent.search import SHOW_FOR_DAYS, SORT_OPTIONS, Deal, SearchOutcome, find_deals, sort_deals
+from area import PROVINCES, Area, load_area, save_area
 from db.storage import Storage
 from scrapers.base import SearchQuery
 from scrapers.catalog import MODELS_BY_MAKE
@@ -24,6 +25,7 @@ from ui.theme import CSS
 
 # Tests set CAR_DEALS_DB so they never touch the real database.
 DB_PATH = os.environ.get("CAR_DEALS_DB") or Path(__file__).parent / "car_deals.db"
+AREA_PATH = Path(os.environ.get("CAR_DEALS_AREA") or Path(__file__).parent / "my_area.json")
 ALL_MAKES, ALL_MODELS = "All makes", "All models"
 RECALL_CARS = 5  # how many top cars to check at once
 FILTER_DEFAULTS = {
@@ -33,7 +35,33 @@ FILTER_DEFAULTS = {
     "max_km": 250_000,
 }
 
-def show_search_bar() -> tuple[str, str, int, bool]:
+def show_area() -> Area:
+    """Let the user set their town. Returns the current area."""
+    area = load_area(AREA_PATH)
+    with st.popover(f"Your area: {area.name}" if area.city else "Set your area"):
+        with st.form("area", border=False):
+            city = st.text_input("City or town", value=area.city, key="city")
+            province = st.selectbox(
+                "Province",
+                PROVINCES,
+                index=PROVINCES.index(area.province) if area.province in PROVINCES else None,
+                placeholder="Choose one",
+                key="province",
+            )
+            saved = st.form_submit_button("Save area", type="primary", key="save_area")
+        st.caption(
+            "Used for the site buttons and kept on this computer. Facebook may use the "
+            "location in your account instead, so check it there too."
+        )
+        if saved and city.strip() and province is None:
+            st.warning("Choose a province too.")
+        elif saved:
+            save_area(AREA_PATH, city, province or "")
+            st.rerun()
+    return area
+
+
+def show_search_bar(area: Area) -> tuple[str, str, int, bool]:
     """Draw the main search bar. Returns make, model, radius and if clicked."""
     with st.container(key="search_bar"):
         columns = st.columns([3, 3, 3, 2], vertical_alignment="bottom")
@@ -44,7 +72,7 @@ def show_search_bar() -> tuple[str, str, int, bool]:
             "Model", models, key=f"model_{make}", disabled=make == ALL_MAKES
         )
         radius = columns[2].selectbox(
-            "Distance from Whitby",
+            f"Distance from {area.city or 'you'}",
             [10, 25, 50, 100, 250],
             index=3,
             format_func=lambda km: f"{km} km",
@@ -92,10 +120,10 @@ def remember_search(make: str, model: str, radius: int) -> None:
         )
 
 
-def show_site_links(query: SearchQuery) -> None:
+def show_site_links(query: SearchQuery, area: Area) -> None:
     """Show buttons that open the same search on the real sites."""
     st.markdown("**See real cars for this search**")
-    links = site_links(query)
+    links = site_links(query, area)
     for column, link in zip(st.columns(len(links)), links):
         column.link_button(f"Open {link.name}", link.url, width="stretch")
 
@@ -285,7 +313,8 @@ def main() -> None:
         state[key] = state.get(key, value)  # also keeps values while filters are hidden
 
     st.html(HERO_HTML)
-    make, model, radius, clicked = show_search_bar()
+    make, model, radius, clicked = show_search_bar(load_area(AREA_PATH))
+    area = show_area()
     if clicked:
         remember_search(make, model, radius)
 
@@ -303,7 +332,7 @@ def main() -> None:
         if state.get("error"):
             st.error(state["error"])
             return
-        show_site_links(state["query"])
+        show_site_links(state["query"], area)
         with Storage(DB_PATH) as storage:
             is_empty = not storage.get_recent_ids(max_age_days=SHOW_FOR_DAYS)
         show_paste_box(expanded=is_empty)

@@ -27,3 +27,6 @@ scraped_html/
 
 # macOS
 .DS_Store
+
+# Where you live
+my_area.json

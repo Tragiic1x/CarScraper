@@ -23,7 +23,7 @@ CAR = Listing(
     year=2006,
     price_cad=4000,
     mileage_km=200_000,
-    location="Whitby",
+    location="Toronto",
     raw_json='{"id": 1}',
 )
 

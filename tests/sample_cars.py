@@ -18,7 +18,7 @@ def _car(number, year, make, model, price, km, distance, description):
         year=year,
         price_cad=price,
         mileage_km=km,
-        location="Whitby",
+        location="Toronto",
         distance_km=distance,
     )
 
@@ -180,10 +180,10 @@ Year
 to
 
 Categories
-2006 Toyota corolla ce in Whitby, ON
+2006 Toyota corolla ce in Toronto, ON
 CA$3,900
 2006 Toyota corolla ce
-Whitby, ON
+Toronto, ON
 185K km
 2011 Dodge grand caravan in Oshawa, ON
 CA$2,700

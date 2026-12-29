@@ -18,7 +18,7 @@ from scrapers.facebook import is_ad_url, is_photo_url
 WELCOME_CARS = 8  # how many cars the start screen shows
 
 HERO_HTML = (
-    '<div class="hero"><h1>Find the best car deals <span>near Whitby</span></h1>'
+    '<div class="hero"><h1>Find the best car deals <span>near you</span></h1>'
     "<p>Every car scored on price, mileage and warning signs</p></div>"
 )
 

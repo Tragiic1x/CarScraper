@@ -21,7 +21,6 @@ from dataclasses import replace
 from urllib.parse import urlencode
 
 from models import Listing
-from scrapers.links import FACEBOOK_WHITBY
 from scrapers.text import (
     NOT_A_CAR_FOR_SALE,
     YEAR,
@@ -72,7 +71,7 @@ def _read_km(line: str) -> int | None:
 def _find_ad_url(title: str) -> str:
     """Return a Marketplace search for the title, since copied text has no links."""
     settings = urlencode({"query": title, "exact": "false"})
-    return f"https://www.facebook.com/marketplace/{FACEBOOK_WHITBY}/search?{settings}"
+    return f"https://www.facebook.com/marketplace/search?{settings}"
 
 
 def is_ad_url(url: str) -> bool:

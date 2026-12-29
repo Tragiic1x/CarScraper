@@ -15,4 +15,4 @@ class SearchQuery:
     max_year: int | None = None
     max_price_cad: int | None = None
     max_km: int | None = None
-    radius_km: int | None = None  # distance from Whitby
+    radius_km: int | None = None  # distance from the user's area
