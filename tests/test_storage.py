@@ -209,3 +209,12 @@ def test_database_from_before_photos_keeps_its_cars(tmp_path):
     for _ in range(2):  # opening it again must be fine too
         with Storage(path) as store:
             assert store.get_listing(listing_id) == CAR
+
+
+def test_typed_km_is_kept_when_a_later_page_has_none(storage):
+    no_km = replace(CAR, mileage_km=None)
+    listing_id = storage.upsert_listing(no_km, now=NOW)
+    assert storage.set_mileage("mock", "1", 185_000)
+    storage.upsert_listing(no_km, now=LATER)
+    assert storage.get_listing(listing_id).mileage_km == 185_000
+    assert not storage.set_mileage("mock", "missing", 185_000)

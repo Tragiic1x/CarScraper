@@ -88,6 +88,39 @@ def test_pasting_facebook_then_filtering(empty, paste):
     assert list(page.dataframe[0].value["Price"]) == [2700]
 
 
+def add_km(page, title, km):
+    box = page.selectbox(key="km_car")
+    box.select_index(next(i for i, name in enumerate(box.options) if title in name)).run()
+    next(box for box in page.number_input if box.label == "Km").set_value(km)
+    page.button(key="save_km").click().run()
+    assert not page.exception
+
+
+def test_adding_km_gives_a_score(empty, paste):
+    page = search(empty)
+    paste(page, FACEBOOK_PAGE.replace("185K km\n", ""))
+    assert page.dataframe[0].value["Score"].isna().all()
+    add_km(page, "corolla", 185_000)
+    assert any("Saved 185,000 km" in message.value for message in page.success)
+    assert page.dataframe[0].value["Score"].notna().sum() == 1
+    paste(page, FACEBOOK_PAGE.replace("185K km\n", ""))  # pasting again keeps it
+    assert 185_000 in list(page.dataframe[0].value["Km"])
+
+
+def test_km_over_the_limit_is_explained_and_can_be_fixed(empty, paste):
+    page = search(empty)
+    paste(page, FACEBOOK_PAGE.replace("185K km\n", ""))
+    add_km(page, "corolla", 900_000)
+    assert "over your 250,000 km limit" in page.warning[0].value
+    add_km(page, "corolla", 90_000)
+    assert any("out of 100" in message.value for message in page.success)
+
+
+def test_saving_without_a_car_asks_for_one(results):
+    results.button(key="save_km").click().run()
+    assert "Choose a car" in results.warning[0].value
+
+
 def test_real_paste_box_draws(empty):
     search(empty)  # without replacing the box
 

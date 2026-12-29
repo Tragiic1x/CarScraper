@@ -148,6 +148,18 @@ class Storage:
                     )
         return listing_id
 
+    def set_mileage(self, source: str, source_id: str, mileage_km: int) -> bool:
+        """Save km the user found out. Returns whether that ad exists.
+
+        Later pages that don't show the km keep this value.
+        """
+        with self._conn:
+            changed = self._conn.execute(
+                "UPDATE listings SET mileage_km = ? WHERE source = ? AND source_id = ?",
+                (mileage_km, source, source_id),
+            )
+        return changed.rowcount > 0
+
     def get_listing(self, listing_id: int) -> Listing | None:
         """Return a saved listing, or None if the ID does not exist."""
         row = self._conn.execute(

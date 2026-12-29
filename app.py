@@ -18,7 +18,7 @@ from scrapers.facebook import is_ad_url
 from scrapers.links import site_links
 from scrapers.pasted import read_page
 from scrapers.text import PasteError
-from ui.cards import HERO_HTML, cards_html, lineup_html
+from ui.cards import HERO_HTML, cards_html, deal_label, lineup_html
 from ui.paste_box import paste_box
 from ui.theme import CSS
 
@@ -127,6 +127,52 @@ def show_paste_box(expanded: bool) -> None:
         )
 
 
+def show_km_box(outcome: SearchOutcome) -> None:
+    """Let the user type in a car's km, so it can be scored."""
+    # Rejected cars are included, so a typo that got a car rejected can be fixed.
+    found = [*sort_deals(outcome.deals, "Lowest price"), *outcome.rejected]
+    cars = {(deal.listing.source, deal.listing.source_id): deal for deal in found}
+    if not cars:
+        return
+
+    def name(car_id: tuple[str, str]) -> str:
+        car = cars[car_id].listing
+        price = "price unknown" if car.price_cad is None else f"${car.price_cad:,}"
+        km = "no km yet" if car.mileage_km is None else f"{car.mileage_km:,} km"
+        return f"{car.title} · {price} · {car.location or 'location unknown'} · {km}"
+
+    with st.expander("Add a car's km to get its score", expanded=True):
+        left, middle, right = st.columns([5, 2, 2], vertical_alignment="bottom")
+        car_id = left.selectbox(
+            "Car", list(cars), index=None, format_func=name,
+            placeholder="Choose a car, or type to find it", key="km_car",
+        )
+        km = middle.number_input(
+            "Km", 1000, 1_000_000, value=None, step=1000, placeholder="185000",
+            key=f"km_{car_id}",  # so each car starts with an empty box
+        )
+        clicked = right.button("Save km", type="primary", width="stretch", key="save_km")
+        if clicked and (car_id is None or km is None):
+            st.warning("Choose a car and type its km first.")
+        elif clicked:
+            with Storage(DB_PATH) as storage:
+                storage.set_mileage(*car_id, km)
+            st.session_state["km_saved"] = car_id
+            st.rerun()  # so the cards below show the new score
+
+        saved = cars.get(st.session_state.pop("km_saved", None))
+        if saved is None:
+            return
+        done = f"Saved {saved.listing.mileage_km:,} km for the {saved.listing.title}."
+        if saved.result.rejected:
+            why = next(r for r in saved.result.reasons if r.startswith("Rejected"))
+            st.warning(f"{done} {why}.")
+        elif saved.result.deal_score is None:
+            st.info(f"{done} It still needs a real price before it can be scored.")
+        else:
+            st.success(f"{done} {deal_label(saved.result.deal_score)[0]} out of 100.")
+
+
 def show_recalls(deals: list[Deal]) -> None:
     """Let the user check the first few cars for safety recalls."""
     cars = [(deal.listing.make, deal.listing.model, deal.listing.year) for deal in deals]
@@ -207,8 +253,9 @@ def show_results(outcome: SearchOutcome) -> None:
     if no_km:
         st.caption(
             f"{no_km} of these don't show their km, so they can't be scored and the Max km "
-            "filter can't check them. Ask the seller."
+            "filter can't check them. Find the km in the ad or ask the seller, then add it below."
         )
+    show_km_box(outcome)
     show_recalls(sort_deals(outcome.deals, sort))
 
     cards, table, rejected = st.tabs(["Cards", "Table", f"Rejected ({len(outcome.rejected)})"])
